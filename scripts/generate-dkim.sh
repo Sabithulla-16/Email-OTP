@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # Generates an OpenDKIM 2048-bit RSA keypair and prints exact DNS records to publish.
-# Usage: sudo bash scripts/generate-dkim.sh valtry.dev valtry
+# Usage: sudo bash scripts/generate-dkim.sh <your-domain.com> [selector]
 set -euo pipefail
 
-DOMAIN="${1:-valtry.dev}"
+DOMAIN="${1:-}"
 SELECTOR="${2:-valtry}"
+if [[ -z "${DOMAIN}" ]]; then
+  echo "Usage: sudo bash scripts/generate-dkim.sh <your-domain.com> [selector]"
+  exit 1
+fi
 KEY_DIR="/etc/opendkim/keys/${DOMAIN}"
 PUBLIC_IP="$(curl -4 -sS --max-time 5 https://api.ipify.org || echo '<YOUR_STATIC_PUBLIC_IP>')"
 
@@ -46,11 +50,10 @@ systemctl enable --now opendkim
 systemctl restart opendkim postfix
 
 echo ""
-echo "=== EXACT DNS RECORDS TO PUBLISH (Authoritative DNS: Cloudflare) ==="
-echo "IMPORTANT: Keep your existing TXT record intact:"
-echo "  google-site-verification=HEGeAbKXufoFX4iAsBGIBOzHoemlRDHBpLoEX6ij0M8"
+echo "=== EXACT DNS RECORDS TO PUBLISH (at your authoritative DNS provider) ==="
+echo "IMPORTANT: Keep any existing TXT verification records (e.g. google-site-verification=...) intact."
 echo ""
-echo "1. A record (DNS only / gray cloud):"
+echo "1. A record (DNS only / unproxied):"
 echo "   Name: mail   Value: ${PUBLIC_IP}   TTL: 300"
 echo ""
 echo "2. A record for HTTPS API (DNS only recommended initially for Certbot):"
@@ -65,7 +68,7 @@ echo ""
 echo "5. DMARC TXT record (start with monitoring policy p=none):"
 echo "   Name: _dmarc Value: \"v=DMARC1; p=none; adkim=s; aspf=s; fo=1\"   TTL: 300"
 echo ""
-echo "6. Reverse DNS (PTR) — configure in Oracle Cloud Console (not Cloudflare):"
+echo "6. Reverse DNS (PTR) — configure with your cloud/VPS provider (e.g. OCI, Hetzner, DigitalOcean):"
 echo "   ${PUBLIC_IP} -> mail.${DOMAIN}"
 echo ""
 echo "Note: No MX record is required for an outgoing-only email service."

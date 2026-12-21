@@ -7,7 +7,7 @@ info:
     Client routes require an API client key (`X-API-Key` or `Authorization: Bearer vlt_live_...`).
     Admin routes require a separate strong admin credential (`X-Admin-Key` or `Authorization: Bearer <admin-key>`).
 servers:
-  - url: https://api.valtry.dev
+  - url: https://api.example.com
     description: Production API
   - url: http://127.0.0.1:3000
     description: Local loopback development

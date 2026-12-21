@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Copy-paste-ready curl examples for Valtry API
 
-BASE_URL="${VALTRY_BASE_URL:-https://api.valtry.dev}"
+BASE_URL="${VALTRY_BASE_URL:-https://api.example.com}"
 ADMIN_KEY="${VALTRY_ADMIN_KEY:?Set VALTRY_ADMIN_KEY}"
 CLIENT_KEY="${VALTRY_API_KEY:?Set VALTRY_API_KEY}"
 
@@ -34,7 +34,7 @@ curl -sS "${BASE_URL}/api/v1/admin/config" \
 curl -sS -X PATCH "${BASE_URL}/api/v1/admin/config" \
   -H "Content-Type: application/json" \
   -H "X-Admin-Key: ${ADMIN_KEY}" \
-  -d '{"senderName":"Valtry Verification","senderEmail":"otp@valtry.dev","dailyQuota":500,"otpExpirySeconds":300}'
+  -d '{"senderName":"Valtry Verification","senderEmail":"otp@example.com","dailyQuota":500,"otpExpirySeconds":300}'
 
 # 7. Create API client (admin key)
 curl -sS -X POST "${BASE_URL}/api/v1/admin/clients" \

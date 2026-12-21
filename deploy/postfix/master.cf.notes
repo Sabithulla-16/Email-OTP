@@ -2,8 +2,8 @@ Postfix master.cf hardening notes for outbound-only Valtry deployment:
 
 1. Because `inet_interfaces = loopback-only` is set in main.cf, Postfix only listens on 127.0.0.1:25.
 2. Ensure `submission` (587) and `smtps` (465) services remain commented out in /etc/postfix/master.cf.
-3. Do NOT open inbound TCP port 25, 465, or 587 in UFW or the OCI Security List / NSG.
-4. Only outbound TCP port 25 needs to be allowed (and permitted by Oracle Cloud).
+3. Do NOT open inbound TCP port 25, 465, or 587 in UFW or your cloud firewall (OCI Security List / AWS Security Group / etc.).
+4. Only outbound TCP port 25 needs to be allowed (and permitted by your cloud/VPS provider).
 5. After any change to main.cf, validate and reload:
    sudo postfix check
    sudo systemctl reload postfix

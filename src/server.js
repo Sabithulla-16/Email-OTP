@@ -43,3 +43,8 @@ function shutdown(signal) {
 
 process.on('SIGINT', () => shutdown('SIGINT'));
 process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('unhandledRejection', (err) => {
+  logger.error('valtry_api_unhandled_rejection', {
+    errorMessage: err?.message || String(err),
+  });
+});

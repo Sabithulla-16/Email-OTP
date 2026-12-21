@@ -1,5 +1,5 @@
 import { loadEnv } from '../config/env.js';
-import { openDatabase } from '../db/index.js';
+import { checkDatabaseIntegrity, openDatabase } from '../db/index.js';
 import { runMigrations } from '../db/migrate.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -9,6 +9,7 @@ export function runRetentionCleanup(db, env, now = Date.now()) {
   const jobsCutoff = now - env.retentionEmailJobsDays * DAY_MS;
   const auditCutoff = now - env.retentionAuditDays * DAY_MS;
   const rateLimitCutoff = now - env.retentionRateLimitDays * DAY_MS;
+  const adminWindowCutoff = now - (env.adminFailureWindowSeconds || 900) * 1000;
 
   const tx = db.transaction(() => {
     const expiredMarked = db
@@ -21,7 +22,7 @@ export function runRetentionCleanup(db, env, now = Date.now()) {
     const deletedJobs = db
       .prepare(
         `DELETE FROM email_jobs
-         WHERE status IN ('accepted_by_local_smtp', 'failed') AND updated_at < ?`
+         WHERE status IN ('accepted_by_local_smtp', 'failed', 'superseded') AND updated_at < ?`
       )
       .run(jobsCutoff).changes;
 
@@ -41,7 +42,31 @@ export function runRetentionCleanup(db, env, now = Date.now()) {
       .prepare('DELETE FROM audit_events WHERE created_at < ?')
       .run(auditCutoff).changes;
 
-    return { expiredMarked, deletedJobs, deletedOtps, deletedRateLimits, deletedAudits };
+    // Only delete expired admin auth failures (never active lockouts)
+    const deletedAdminAuthFailures = db
+      .prepare(
+        `DELETE FROM admin_auth_failures
+         WHERE (locked_until IS NULL OR locked_until < ?)
+           AND last_failed_at < ?`
+      )
+      .run(now, adminWindowCutoff).changes;
+
+    const deletedStaleWorkers = db
+      .prepare(
+        `DELETE FROM worker_heartbeats
+         WHERE status IN ('stopped', 'error') AND last_heartbeat_at < ?`
+      )
+      .run(jobsCutoff).changes;
+
+    return {
+      expiredMarked,
+      deletedJobs,
+      deletedOtps,
+      deletedRateLimits,
+      deletedAudits,
+      deletedAdminAuthFailures,
+      deletedStaleWorkers,
+    };
   });
 
   return tx();
@@ -53,6 +78,7 @@ if (isMain) {
   const db = openDatabase(env.databasePath);
   runMigrations(db);
   const summary = runRetentionCleanup(db, env);
-  console.log(JSON.stringify({ success: true, ...summary }));
+  const integrity = process.argv.includes('--integrity-check') ? checkDatabaseIntegrity(db) : null;
+  console.log(JSON.stringify({ success: true, ...summary, ...(integrity ? { integrity } : {}) }));
   db.close();
 }

@@ -20,9 +20,9 @@ export function createApp({ db, env, nowFn = () => Date.now(), logger = createLo
   const configService = createConfigService(db, env);
   const otpService = createOtpService(db, env, configService, { nowFn });
 
-  app.use('/api/v1', createHealthRouter());
+  app.use('/api/v1', createHealthRouter(db));
   app.use('/api/v1/otp', createOtpRouter(db, env, otpService));
-  app.use('/api/v1/admin', createAdminRouter(db, env, configService));
+  app.use('/api/v1/admin', createAdminRouter(db, env, configService, { nowFn }));
 
   app.use(notFoundHandler);
   app.use(errorHandler);

@@ -7,6 +7,7 @@ import { openDatabase } from '../src/db/index.js';
 import { runMigrations } from '../src/db/migrate.js';
 import { createApp } from '../src/app.js';
 import { createMailer } from '../src/services/mailer.js';
+import { createQueueCipher } from '../src/services/crypto.js';
 import { processQueueBatch } from '../src/services/queueService.js';
 import { runRetentionCleanup } from '../src/cli/cleanup.js';
 
@@ -18,6 +19,7 @@ function createTestEnv(overrides = {}) {
     DATABASE_PATH: ':memory:',
     ADMIN_API_KEY: 'adm_test_' + crypto.randomBytes(24).toString('base64url'),
     OTP_PEPPER: 'pep_test_' + crypto.randomBytes(24).toString('base64url'),
+    QUEUE_ENCRYPTION_KEY: crypto.randomBytes(32).toString('hex'),
     MAIL_TRANSPORT: 'test',
     DEFAULT_DAILY_QUOTA: '500',
     RATE_LIMIT_IP_PER_MINUTE: '20',
@@ -77,8 +79,30 @@ async function startTestServer(envOverrides = {}) {
     return { client: r.body.client, apiKey: r.body.apiKey };
   }
 
+  const queueCipher = createQueueCipher(env);
+
+  function decryptJobBodies(job) {
+    if (job.payload_enc_version !== null && job.payload_enc_version !== undefined) {
+      const gen = job.otp_generation || 1;
+      return {
+        html_body: queueCipher.decrypt(
+          job.html_body_enc,
+          job.payload_enc_version,
+          `${job.id}:${job.otp_request_id}:v${gen}:html`
+        ),
+        text_body: queueCipher.decrypt(
+          job.text_body_enc,
+          job.payload_enc_version,
+          `${job.id}:${job.otp_request_id}:v${gen}:text`
+        ),
+      };
+    }
+    return { html_body: job.html_body, text_body: job.text_body };
+  }
+
   function extractOtpFromJob(job) {
-    const match = job.text_body.match(/\b(\d{4,10})\b/);
+    const bodies = decryptJobBodies(job);
+    const match = bodies.text_body.match(/\b(\d{4,10})\b/);
     assert.ok(match, 'Expected OTP code in queued email text_body');
     return match[1];
   }
@@ -99,9 +123,11 @@ async function startTestServer(envOverrides = {}) {
     env,
     db,
     mailer,
+    queueCipher,
     sentEmails,
     req,
     createClient,
+    decryptJobBodies,
     extractOtpFromJob,
     getLatestJobForRequest,
     nowFn,
@@ -183,6 +209,7 @@ describe('Valtry OTP Backend', () => {
       workerId: 'test-worker',
       batchSize: 10,
       lockTimeoutMs: 60000,
+      env: ctx.env,
       nowFn: ctx.nowFn,
     });
     assert.equal(batch.processed, 1);
@@ -220,7 +247,16 @@ describe('Valtry OTP Backend', () => {
     });
     const code = ctx.extractOtpFromJob(ctx.getLatestJobForRequest(sendRes.body.requestId));
 
-    // Advance past 5 minutes
+    // Process worker so SMTP acceptance activates the 300s expiry timer
+    await processQueueBatch(ctx.db, ctx.mailer, {
+      workerId: 'test-worker',
+      batchSize: 5,
+      lockTimeoutMs: 60000,
+      env: ctx.env,
+      nowFn: ctx.nowFn,
+    });
+
+    // Advance past 5 minutes after activation
     ctx.advanceTime(301 * 1000);
 
     const verifyRes = await ctx.req('POST', '/api/v1/otp/verify', {
@@ -366,8 +402,10 @@ describe('Valtry OTP Backend', () => {
     });
     assert.equal(sendRes.status, 202);
     const job = ctx.getLatestJobForRequest(sendRes.body.requestId);
-    assert.ok(job.html_body.includes('Valtry &lt;Auth&gt;'));
-    assert.ok(!job.html_body.includes('Valtry <Auth>'));
+    const bodies = ctx.decryptJobBodies(job);
+    assert.ok(bodies.html_body.includes('Valtry &lt;Auth&gt;'));
+    assert.ok(!bodies.html_body.includes('Valtry <Auth>'));
+    assert.equal(job.html_body, '');
 
     const auditRow = ctx.db
       .prepare(`SELECT action FROM audit_events WHERE action = 'config.updated' LIMIT 1`)
@@ -410,7 +448,9 @@ describe('Valtry OTP Backend', () => {
       workerId: 'w1',
       batchSize: 5,
       lockTimeoutMs: 60000,
+      env: ctx.env,
       nowFn: ctx.nowFn,
+      retryOptions: { jitterRatio: 0 },
     });
     assert.equal(res.results[0].status, 'retry_scheduled');
 
@@ -420,7 +460,9 @@ describe('Valtry OTP Backend', () => {
       workerId: 'w1',
       batchSize: 5,
       lockTimeoutMs: 60000,
+      env: ctx.env,
       nowFn: ctx.nowFn,
+      retryOptions: { jitterRatio: 0 },
     });
     assert.equal(res.results[0].status, 'retry_scheduled');
 
@@ -430,7 +472,9 @@ describe('Valtry OTP Backend', () => {
       workerId: 'w1',
       batchSize: 5,
       lockTimeoutMs: 60000,
+      env: ctx.env,
       nowFn: ctx.nowFn,
+      retryOptions: { jitterRatio: 0 },
     });
     assert.equal(res.results[0].status, 'failed');
 
@@ -476,6 +520,7 @@ describe('Valtry OTP Backend', () => {
       workerId: 'w1',
       batchSize: 5,
       lockTimeoutMs: 60000,
+      env: ctx.env,
       nowFn: ctx.nowFn,
     });
 

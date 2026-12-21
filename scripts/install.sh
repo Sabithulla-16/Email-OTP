@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Valtry installation script for Ubuntu Server 24.04 LTS (1 GB RAM OCI Always Free VM).
-# Run as a user with sudo privileges AFTER approving Phase 1 inspection.
-# Usage: sudo bash scripts/install.sh
+# Valtry installation script for Ubuntu Server 24.04 LTS (1 GB+ RAM VM on any cloud/VPS provider).
+# Usage: sudo DOMAIN=example.com bash scripts/install.sh
 set -euo pipefail
 
 APP_DIR="/opt/valtry"
@@ -10,7 +9,9 @@ ETC_DIR="/etc/valtry"
 BACKUP_DIR="/var/backups/valtry"
 LOG_DIR="/var/log/valtry"
 VALTRY_USER="valtry"
-MAIL_HOST="mail.valtry.dev"
+DOMAIN="${DOMAIN:-example.com}"
+MAIL_HOST="mail.${DOMAIN}"
+API_HOST="api.${DOMAIN}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 if [[ "${EUID}" -ne 0 ]]; then
@@ -84,24 +85,44 @@ if [[ ! -f "${ETC_DIR}/otp_pepper" ]]; then
   echo "Generated ${ETC_DIR}/otp_pepper."
 fi
 
+if [[ ! -f "${ETC_DIR}/queue_encryption_key" ]]; then
+  node "${APP_DIR}/src/cli/create-admin-key.js" > "${ETC_DIR}/queue_encryption_key"
+  chown "root:${VALTRY_USER}" "${ETC_DIR}/queue_encryption_key"
+  chmod 640 "${ETC_DIR}/queue_encryption_key"
+  echo "Generated ${ETC_DIR}/queue_encryption_key."
+fi
+
 if [[ ! -f "${ETC_DIR}/valtry.env" ]]; then
   cp "${SCRIPT_DIR}/.env.example" "${ETC_DIR}/valtry.env"
   chown "root:${VALTRY_USER}" "${ETC_DIR}/valtry.env"
   chmod 640 "${ETC_DIR}/valtry.env"
 fi
 
-echo "[8/9] Running database migrations..."
-su -s /bin/bash "${VALTRY_USER}" -c "set -a; source ${ETC_DIR}/valtry.env; set +a; cd ${APP_DIR} && node src/cli/migrate.js"
+echo "[8/9] Running database migrations and integrity check..."
+chown "${VALTRY_USER}:${VALTRY_USER}" "${DATA_DIR}"
+chmod 750 "${DATA_DIR}"
+su -s /bin/bash "${VALTRY_USER}" -c "set -a; source ${ETC_DIR}/valtry.env; set +a; cd ${APP_DIR} && node src/cli/migrate.js --integrity-check"
 
-echo "[9/9] Installing Postfix, OpenDKIM, systemd, and logrotate configs..."
+echo "[9/9] Installing and validating Postfix, OpenDKIM, systemd, and logrotate configs..."
 cp "${SCRIPT_DIR}/deploy/postfix/main.cf" /etc/postfix/main.cf
 postfix check
 cp "${SCRIPT_DIR}/deploy/opendkim/opendkim.conf" /etc/opendkim.conf
+if command -v opendkim >/dev/null 2>&1 && [[ -f /etc/opendkim/KeyTable ]]; then
+  opendkim -n -x /etc/opendkim.conf
+fi
 cp "${SCRIPT_DIR}/deploy/systemd/valtry-api.service" /etc/systemd/system/
 cp "${SCRIPT_DIR}/deploy/systemd/valtry-worker.service" /etc/systemd/system/
 cp "${SCRIPT_DIR}/deploy/systemd/valtry-cleanup.service" /etc/systemd/system/
 cp "${SCRIPT_DIR}/deploy/systemd/valtry-cleanup.timer" /etc/systemd/system/
 cp "${SCRIPT_DIR}/deploy/logrotate/valtry" /etc/logrotate.d/valtry
+
+if command -v systemd-analyze >/dev/null 2>&1; then
+  systemd-analyze verify \
+    /etc/systemd/system/valtry-api.service \
+    /etc/systemd/system/valtry-worker.service \
+    /etc/systemd/system/valtry-cleanup.service \
+    /etc/systemd/system/valtry-cleanup.timer || true
+fi
 
 systemctl daemon-reload
 systemctl enable --now valtry-api.service valtry-worker.service valtry-cleanup.timer
@@ -109,8 +130,8 @@ systemctl enable --now valtry-api.service valtry-worker.service valtry-cleanup.t
 echo ""
 echo "Installation complete!"
 echo "Next steps:"
-echo "  1. Run: sudo bash ${SCRIPT_DIR}/scripts/generate-dkim.sh valtry.dev valtry"
-echo "  2. Publish the printed DNS records in Cloudflare (preserve existing TXT record)."
-echo "  3. Set up OCI PTR/rDNS for your static IP -> mail.valtry.dev."
-echo "  4. Copy deploy/nginx/api.valtry.dev.conf to /etc/nginx/sites-available/, enable it, and run certbot --nginx -d api.valtry.dev."
+echo "  1. Run: sudo bash ${SCRIPT_DIR}/scripts/generate-dkim.sh ${DOMAIN} valtry"
+echo "  2. Publish the printed DNS records with your DNS provider (preserve existing TXT records)."
+echo "  3. Set up PTR/rDNS with your cloud/VPS provider for your static IP -> ${MAIL_HOST}."
+echo "  4. Copy deploy/nginx/api.example.com.conf to /etc/nginx/sites-available/${API_HOST}, replace example.com with ${DOMAIN}, enable it, and run certbot --nginx -d ${API_HOST}."
 echo "  5. Review and run deploy/ufw/firewall-setup.sh."

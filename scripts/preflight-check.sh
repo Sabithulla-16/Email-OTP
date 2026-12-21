@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Phase 1: Read-only preflight inspection script for Oracle Cloud Ubuntu 24.04 VM.
+# Phase 1: Read-only preflight inspection script for Ubuntu 24.04 servers (OCI, DigitalOcean, Hetzner, AWS, etc.).
 # Does NOT modify any files or services.
 set -euo pipefail
 
-DOMAIN="${1:-valtry.dev}"
+DOMAIN="${1:-example.com}"
 API_HOST="api.${DOMAIN}"
 MAIL_HOST="mail.${DOMAIN}"
 
@@ -54,7 +54,7 @@ if command -v timeout >/dev/null 2>&1 && timeout 6 bash -c '</dev/tcp/gmail-smtp
   echo "RESULT: Outbound TCP port 25 appears OPEN."
 else
   echo "RESULT: Outbound TCP port 25 appears BLOCKED or unreachable."
-  echo "If running on Oracle Cloud Infrastructure, request SMTP restriction removal via the official OCI Console/support process."
+  echo "If your cloud provider (e.g. Oracle Cloud, AWS, Azure, GCP) blocks outbound port 25, request removal via official support or use an SMTP relay (587/465)."
   echo "Do NOT attempt to bypass provider restrictions."
 fi
 

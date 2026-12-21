@@ -21,7 +21,7 @@ sudo ufw --force enable
 sudo ufw status verbose
 
 echo ""
-echo "Reminder — configure Oracle Cloud Infrastructure (OCI) Security List / NSG:"
+echo "Reminder — configure your cloud/VPS network firewall (e.g. OCI Security List/NSG, AWS Security Group, Hetzner/DigitalOcean Firewall):"
 echo "  Ingress rules: 22/tcp (ideally restricted to your IP), 80/tcp, 443/tcp"
-echo "  Egress rules:  allow outbound TCP (including 25/tcp if permitted by OCI)"
+echo "  Egress rules:  allow outbound TCP (including 25/tcp if permitted by your provider, or 587/465 for relay)"
 echo "  Do NOT add ingress rules for 25/tcp, 465/tcp, 587/tcp, 3000/tcp, or 8891/tcp."

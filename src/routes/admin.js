@@ -18,9 +18,9 @@ const createClientSchema = z
   })
   .strict();
 
-export function createAdminRouter(db, env, configService) {
+export function createAdminRouter(db, env, configService, { nowFn = () => Date.now() } = {}) {
   const router = express.Router();
-  router.use(requireAdminAuth(env));
+  router.use(requireAdminAuth(env, db, { nowFn }));
 
   function ipHashFromReq(req) {
     return req.clientIp ? hashIdentifier(env.otpPepper, 'ip', req.clientIp) : null;
@@ -195,6 +195,7 @@ export function createAdminRouter(db, env, configService) {
       accepted_by_local_smtp: 0,
       retry_scheduled: 0,
       failed: 0,
+      superseded: 0,
     };
     for (const r of queueRows) {
       queueSummary[r.status] = r.cnt;
@@ -225,12 +226,189 @@ export function createAdminRouter(db, env, configService) {
     });
   });
 
+  router.get('/metrics', (req, res) => {
+    const requestedDay =
+      typeof req.query.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.day)
+        ? req.query.day
+        : getUtcDayKey(nowFn());
+
+    const counterRows = db
+      .prepare(
+        `SELECT metric, count FROM usage_counters
+         WHERE day = ? AND scope = 'global' AND scope_key = 'all'`
+      )
+      .all(requestedDay);
+    const counters = {};
+    for (const r of counterRows) {
+      counters[r.metric] = r.count;
+    }
+
+    const queueRows = db
+      .prepare('SELECT status, COUNT(*) AS cnt FROM email_jobs GROUP BY status')
+      .all();
+    const queue = {
+      queued: 0,
+      processing: 0,
+      retry_scheduled: 0,
+      accepted_by_local_smtp: 0,
+      failed: 0,
+      superseded: 0,
+    };
+    for (const r of queueRows) {
+      queue[r.status] = r.cnt;
+    }
+
+    const timingRow = db
+      .prepare(
+        `SELECT
+           AVG(queue_wait_ms) AS avg_queue_wait_ms,
+           AVG(processing_ms) AS avg_processing_ms
+         FROM email_jobs
+         WHERE queue_wait_ms IS NOT NULL OR processing_ms IS NOT NULL`
+      )
+      .get();
+
+    const accepted = counters.email_accepted_local_smtp || 0;
+    const failed = counters.email_failed || 0;
+    const smtpTotal = accepted + failed;
+    const smtpSuccessRate = smtpTotal > 0 ? Number((accepted / smtpTotal).toFixed(4)) : null;
+    const smtpFailureRate = smtpTotal > 0 ? Number((failed / smtpTotal).toFixed(4)) : null;
+
+    const now = nowFn();
+    const staleThresholdMs = Math.max(30000, env.workerPollIntervalMs * 10);
+    const workerRows = db
+      .prepare(
+        `SELECT worker_id, started_at, last_heartbeat_at, processed_count, failed_count, status, last_error
+         FROM worker_heartbeats
+         ORDER BY last_heartbeat_at DESC
+         LIMIT 20`
+      )
+      .all();
+
+    const workers = workerRows.map((w) => ({
+      workerId: w.worker_id,
+      status: w.status === 'running' && now - w.last_heartbeat_at > staleThresholdMs ? 'stale' : w.status,
+      startedAt: w.started_at,
+      lastHeartbeatAt: w.last_heartbeat_at,
+      processedCount: w.processed_count,
+      failedCount: w.failed_count,
+      lastError: w.last_error,
+    }));
+
+    let dbHealthy = false;
+    try {
+      db.prepare('SELECT 1 AS ok').get();
+      dbHealthy = true;
+    } catch {
+      dbHealthy = false;
+    }
+
+    res.status(200).json({
+      success: true,
+      day: requestedDay,
+      otp: {
+        totalRequests: counters.otp_requests_total || counters.otp_email_queued || 0,
+        verified: counters.otp_verified || 0,
+        verifyFailed: counters.otp_verify_failed || 0,
+        resends: counters.otp_resends || 0,
+      },
+      queue: {
+        depth: queue.queued + queue.retry_scheduled,
+        ...queue,
+      },
+      smtp: {
+        accepted,
+        failed,
+        retried: counters.email_retried || 0,
+        superseded: counters.email_superseded || 0,
+        successRate: smtpSuccessRate,
+        failureRate: smtpFailureRate,
+        avgQueueWaitMs: timingRow?.avg_queue_wait_ms ? Math.round(timingRow.avg_queue_wait_ms) : null,
+        avgProcessingMs: timingRow?.avg_processing_ms ? Math.round(timingRow.avg_processing_ms) : null,
+      },
+      workers,
+      database: {
+        healthy: dbHealthy,
+      },
+    });
+  });
+
+  router.get('/email-jobs', (req, res) => {
+    const allowedStatuses = new Set([
+      'queued',
+      'processing',
+      'accepted_by_local_smtp',
+      'retry_scheduled',
+      'failed',
+      'superseded',
+    ]);
+    const statusFilter =
+      typeof req.query.status === 'string' && allowedStatuses.has(req.query.status)
+        ? req.query.status
+        : null;
+    const rawLimit = Number.parseInt(String(req.query.limit || '50'), 10);
+    const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(1, rawLimit), 200) : 50;
+
+    const query = statusFilter
+      ? db
+          .prepare(
+            `SELECT id, otp_request_id, otp_generation, client_id, recipient_email, sender_name,
+                    sender_email, subject, status, attempts, max_attempts, next_run_at,
+                    smtp_message_id, smtp_response, failure_category, last_error, correlation_id,
+                    queue_wait_ms, processing_ms, payload_cleared_at, created_at, updated_at, completed_at
+             FROM email_jobs
+             WHERE status = ?
+             ORDER BY created_at DESC
+             LIMIT ?`
+          )
+          .all(statusFilter, limit)
+      : db
+          .prepare(
+            `SELECT id, otp_request_id, otp_generation, client_id, recipient_email, sender_name,
+                    sender_email, subject, status, attempts, max_attempts, next_run_at,
+                    smtp_message_id, smtp_response, failure_category, last_error, correlation_id,
+                    queue_wait_ms, processing_ms, payload_cleared_at, created_at, updated_at, completed_at
+             FROM email_jobs
+             ORDER BY created_at DESC
+             LIMIT ?`
+          )
+          .all(limit);
+
+    res.status(200).json({
+      success: true,
+      jobs: query.map((job) => ({
+        id: job.id,
+        otpRequestId: job.otp_request_id,
+        otpGeneration: job.otp_generation,
+        clientId: job.client_id,
+        recipientEmail: job.recipient_email,
+        subject: job.subject,
+        status: job.status,
+        attempts: job.attempts,
+        maxAttempts: job.max_attempts,
+        nextRunAt: job.next_run_at,
+        smtpMessageId: job.smtp_message_id,
+        smtpResponse: job.smtp_response,
+        failureCategory: job.failure_category,
+        lastError: job.last_error,
+        correlationId: job.correlation_id,
+        queueWaitMs: job.queue_wait_ms,
+        processingMs: job.processing_ms,
+        payloadClearedAt: job.payload_cleared_at,
+        createdAt: job.created_at,
+        updatedAt: job.updated_at,
+        completedAt: job.completed_at,
+      })),
+    });
+  });
+
   router.get('/email-jobs/:id', (req, res) => {
     const job = db
       .prepare(
-        `SELECT id, otp_request_id, client_id, recipient_email, sender_name, sender_email,
+        `SELECT id, otp_request_id, otp_generation, client_id, recipient_email, sender_name, sender_email,
                 subject, status, attempts, max_attempts, next_run_at, smtp_message_id,
-                smtp_response, last_error, created_at, updated_at, completed_at
+                smtp_response, failure_category, last_error, correlation_id,
+                queue_wait_ms, processing_ms, payload_cleared_at, created_at, updated_at, completed_at
          FROM email_jobs
          WHERE id = ?`
       )
@@ -248,6 +426,7 @@ export function createAdminRouter(db, env, configService) {
       job: {
         id: job.id,
         otpRequestId: job.otp_request_id,
+        otpGeneration: job.otp_generation,
         clientId: job.client_id,
         recipientEmail: job.recipient_email,
         senderName: job.sender_name,
@@ -259,7 +438,12 @@ export function createAdminRouter(db, env, configService) {
         nextRunAt: job.next_run_at,
         smtpMessageId: job.smtp_message_id,
         smtpResponse: job.smtp_response,
+        failureCategory: job.failure_category,
         lastError: job.last_error,
+        correlationId: job.correlation_id,
+        queueWaitMs: job.queue_wait_ms,
+        processingMs: job.processing_ms,
+        payloadClearedAt: job.payload_cleared_at,
         createdAt: job.created_at,
         updatedAt: job.updated_at,
         completedAt: job.completed_at,

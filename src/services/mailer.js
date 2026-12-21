@@ -35,7 +35,7 @@ export function createMailer(env, { testSink = null } = {}) {
     socketTimeout: env.smtpTimeoutMs,
     ignoreTLS: env.smtpIgnoreTls,
     tls: {
-      // On loopback Postfix (127.0.0.1), opportunistic TLS may use a cert for mail.valtry.dev
+      // On loopback Postfix (127.0.0.1), opportunistic TLS may use a cert for mail.example.com
       rejectUnauthorized: env.smtpHost !== '127.0.0.1' && env.smtpHost !== '::1',
     },
   };

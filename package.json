@@ -16,7 +16,7 @@
     "smoke": "node --env-file-if-exists=.env scripts/smoke-local.mjs",
     "send-test": "node --env-file-if-exists=.env scripts/interactive-otp-test.mjs",
     "gen-secret": "node src/cli/create-admin-key.js",
-    "test": "node --test test/otp.test.js",
+    "test": "node --test test/otp.test.js test/production-readiness.test.js",
     "test:load": "node test/load-test.js"
   },
   "dependencies": {

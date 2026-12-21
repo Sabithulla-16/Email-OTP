@@ -29,14 +29,28 @@ export function runMigrations(db, migrationsDir = DEFAULT_MIGRATIONS_DIR) {
     if (applied.has(file)) continue;
 
     const sql = fs.readFileSync(path.join(migrationsDir, file), 'utf8');
-    const apply = db.transaction(() => {
-      db.exec(sql);
-      db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(
-        file,
-        Date.now()
-      );
-    });
-    apply();
+    // Disable foreign keys around migration so SQLite table-rebuild migrations
+    // (e.g. altering CHECK constraints) do not trigger cascading deletes.
+    const fkWasOn = db.pragma('foreign_keys', { simple: true }) === 1;
+    if (fkWasOn) db.pragma('foreign_keys = OFF');
+    try {
+      const apply = db.transaction(() => {
+        db.exec(sql);
+        const violations = db.pragma('foreign_key_check');
+        if (Array.isArray(violations) && violations.length > 0) {
+          throw new Error(
+            `Foreign key integrity check failed after migration ${file}: ${JSON.stringify(violations.slice(0, 5))}`
+          );
+        }
+        db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(
+          file,
+          Date.now()
+        );
+      });
+      apply();
+    } finally {
+      if (fkWasOn) db.pragma('foreign_keys = ON');
+    }
     appliedNow.push(file);
   }
 

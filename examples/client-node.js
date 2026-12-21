@@ -1,7 +1,7 @@
 // Example Node.js client integration for Valtry OTP Backend
 // Requires Node.js 22+ (uses built-in fetch).
 
-const VALTRY_BASE_URL = process.env.VALTRY_BASE_URL || 'https://api.valtry.dev';
+const VALTRY_BASE_URL = process.env.VALTRY_BASE_URL || 'https://api.example.com';
 const VALTRY_API_KEY = process.env.VALTRY_API_KEY;
 
 if (!VALTRY_API_KEY) {

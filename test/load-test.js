@@ -24,10 +24,12 @@ async function main() {
     DATABASE_PATH: ':memory:',
     ADMIN_API_KEY: 'adm_load_' + crypto.randomBytes(24).toString('base64url'),
     OTP_PEPPER: 'pep_load_' + crypto.randomBytes(24).toString('base64url'),
+    QUEUE_ENCRYPTION_KEY: crypto.randomBytes(32).toString('hex'),
     MAIL_TRANSPORT: 'test',
     DEFAULT_DAILY_QUOTA: '1000',
     RATE_LIMIT_IP_PER_MINUTE: '1000',
     RATE_LIMIT_IP_PER_HOUR: '5000',
+    RATE_LIMIT_IP_PER_DAY: '5000',
     RATE_LIMIT_EMAIL_PER_HOUR: '10',
     RATE_LIMIT_EMAIL_PER_DAY: '20',
     LOG_LEVEL: 'error',
@@ -98,6 +100,7 @@ async function main() {
       workerId: 'load-worker',
       batchSize: 50,
       lockTimeoutMs: 60000,
+      env,
     });
     processedTotal += batch.processed;
     if (batch.processed === 0) break;

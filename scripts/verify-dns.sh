@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # Verifies DNS, PTR, SPF, DKIM, DMARC, TLS, and local SMTP readiness for Valtry.
-# Usage: bash scripts/verify-dns.sh valtry.dev valtry
+# Usage: bash scripts/verify-dns.sh <your-domain.com> [selector]
 set -euo pipefail
 
-DOMAIN="${1:-valtry.dev}"
+DOMAIN="${1:-}"
 SELECTOR="${2:-valtry}"
+if [[ -z "${DOMAIN}" ]]; then
+  echo "Usage: bash scripts/verify-dns.sh <your-domain.com> [selector]"
+  exit 1
+fi
 API_HOST="api.${DOMAIN}"
 MAIL_HOST="mail.${DOMAIN}"
 PUBLIC_IP="$(curl -4 -sS --max-time 5 https://api.ipify.org || echo 'unavailable')"

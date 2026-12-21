@@ -12,6 +12,7 @@ EnvironmentFile=/etc/valtry/valtry.env
 ExecStart=/usr/bin/node --max-old-space-size=192 /opt/valtry/src/server.js
 Restart=on-failure
 RestartSec=3
+TimeoutStopSec=30
 
 # Resource guardrails for 1 GB RAM VM
 MemoryMax=256M

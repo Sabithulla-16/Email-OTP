@@ -41,7 +41,7 @@ If you did not request this code, you can safely ignore this email.`;
 export function buildDefaultServiceConfig(env) {
   return {
     senderName: 'Valtry Verification',
-    senderEmail: 'otp@valtry.dev',
+    senderEmail: 'otp@example.com',
     emailSubject: 'Your verification code',
     emailHtmlTemplate: DEFAULT_HTML_TEMPLATE,
     emailTextTemplate: DEFAULT_TEXT_TEMPLATE,

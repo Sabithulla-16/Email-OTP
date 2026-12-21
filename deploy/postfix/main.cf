@@ -1,5 +1,5 @@
 # Valtry Postfix Configuration (/etc/postfix/main.cf)
-# Outbound-only SMTP server for mail.valtry.dev / valtry.dev
+# Outbound-only SMTP server for mail.example.com / example.com
 # Designed for low memory usage on a 1 GB RAM Ubuntu 24.04 VM.
 
 compatibility_level = 3.6
@@ -9,9 +9,9 @@ append_dot_mydomain = no
 readme_directory = no
 
 # Identity
-myhostname = mail.valtry.dev
-mydomain = valtry.dev
-myorigin = valtry.dev
+myhostname = mail.example.com
+mydomain = example.com
+myorigin = example.com
 mydestination = localhost
 relayhost =
 

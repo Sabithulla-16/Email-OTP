@@ -42,6 +42,7 @@ export function createOtpRouter(db, env, otpService) {
         email: payload.email,
         purpose: payload.purpose,
         ip: req.clientIp,
+        correlationId: req.requestId,
       });
       res.status(202).json(result);
     } catch (err) {
@@ -57,6 +58,7 @@ export function createOtpRouter(db, env, otpService) {
         requestId: payload.requestId,
         code: payload.code,
         ip: req.clientIp,
+        correlationId: req.requestId,
       });
       res.status(200).json(result);
     } catch (err) {
@@ -71,6 +73,7 @@ export function createOtpRouter(db, env, otpService) {
         client: req.client,
         requestId: payload.requestId,
         ip: req.clientIp,
+        correlationId: req.requestId,
       });
       res.status(202).json(result);
     } catch (err) {

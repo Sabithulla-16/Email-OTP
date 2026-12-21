@@ -1,17 +1,21 @@
 import {
+  createQueueCipher,
   generateOpaqueId,
   generateOtp,
   hashIdentifier,
   hashOtp,
+  hashOtpV2,
   timingSafeEqualHex,
 } from './crypto.js';
 import {
   checkSendLimits,
   checkVerifyRateLimit,
+  detectSuspiciousActivity,
   getUtcDayKey,
   incrementUsageCount,
   recordRateLimitEvent,
 } from './rateLimiter.js';
+import { recordAuditEvent } from './auditService.js';
 import { buildOtpEmail } from './templateService.js';
 
 function httpError(status, code, message, extra = {}) {
@@ -22,8 +26,78 @@ function httpError(status, code, message, extra = {}) {
   return err;
 }
 
+function computeOtpHash(env, row, code) {
+  if (row.hash_version && row.hash_version >= 2) {
+    return hashOtpV2(env.otpPepper, row.id, row.generation || 1, code);
+  }
+  return hashOtp(env.otpPepper, row.id, code);
+}
+
 export function createOtpService(db, env, configService, { nowFn = () => Date.now() } = {}) {
-  function sendOtp({ client, email, purpose, ip }) {
+  const queueCipher = createQueueCipher(env);
+
+  function supersedePendingJobsForRequests(requestIds, now, reason) {
+    if (!requestIds || requestIds.length === 0) return 0;
+    const placeholders = requestIds.map(() => '?').join(',');
+    const info = db
+      .prepare(
+        `UPDATE email_jobs
+         SET status = 'superseded',
+             html_body = '',
+             text_body = '',
+             html_body_enc = NULL,
+             text_body_enc = NULL,
+             payload_cleared_at = ?,
+             last_error = ?,
+             completed_at = ?,
+             updated_at = ?
+         WHERE otp_request_id IN (${placeholders})
+           AND status IN ('queued', 'retry_scheduled')`
+      )
+      .run(now, reason, now, now, ...requestIds);
+    return info.changes;
+  }
+
+  function insertEncryptedEmailJob({
+    jobId,
+    requestId,
+    generation,
+    clientId,
+    recipientEmail,
+    emailPayload,
+    correlationId,
+    now,
+  }) {
+    const htmlEnc = queueCipher.encrypt(emailPayload.htmlBody, `${jobId}:${requestId}:v${generation}:html`);
+    const textEnc = queueCipher.encrypt(emailPayload.textBody, `${jobId}:${requestId}:v${generation}:text`);
+
+    db.prepare(
+      `INSERT INTO email_jobs
+        (id, otp_request_id, otp_generation, client_id, recipient_email, sender_name, sender_email,
+         subject, html_body, text_body, html_body_enc, text_body_enc, payload_enc_version,
+         status, attempts, max_attempts, next_run_at, correlation_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?, 'queued', 0, ?, ?, ?, ?, ?)`
+    ).run(
+      jobId,
+      requestId,
+      generation,
+      clientId,
+      recipientEmail,
+      emailPayload.senderName,
+      emailPayload.senderEmail,
+      emailPayload.subject,
+      htmlEnc.ciphertext,
+      textEnc.ciphertext,
+      htmlEnc.version,
+      env.workerMaxAttempts,
+      now,
+      correlationId || null,
+      now,
+      now
+    );
+  }
+
+  function sendOtp({ client, email, purpose, ip, correlationId = null }) {
     const now = nowFn();
     const config = configService.getConfig();
     const normalizedEmail = email.trim().toLowerCase();
@@ -44,22 +118,50 @@ export function createOtpService(db, env, configService, { nowFn = () => Date.no
         });
       }
 
-      // Supersede any existing pending OTPs for the same client/email/purpose
-      db.prepare(
-        `UPDATE otp_requests
-         SET status = 'superseded', updated_at = ?
-         WHERE client_id = ? AND email_hash = ? AND purpose = ? AND status = 'pending'`
-      ).run(now, client.id, emailHash, normalizedPurpose);
+      // Find and supersede any existing pending OTPs for the same client/email/purpose
+      const oldPending = db
+        .prepare(
+          `SELECT id FROM otp_requests
+           WHERE client_id = ? AND email_hash = ? AND purpose = ? AND status = 'pending'`
+        )
+        .all(client.id, emailHash, normalizedPurpose);
+
+      const oldIds = oldPending.map((r) => r.id);
+      if (oldIds.length > 0) {
+        const placeholders = oldIds.map(() => '?').join(',');
+        db.prepare(
+          `UPDATE otp_requests
+           SET status = 'superseded', updated_at = ?
+           WHERE id IN (${placeholders}) AND status = 'pending'`
+        ).run(now, ...oldIds);
+
+        const cancelledJobs = supersedePendingJobsForRequests(
+          oldIds,
+          now,
+          'Superseded by newer OTP request'
+        );
+        if (cancelledJobs > 0) {
+          const dayKey = getUtcDayKey(now);
+          for (let i = 0; i < cancelledJobs; i++) {
+            incrementUsageCount(db, dayKey, 'global', 'all', 'email_superseded', now);
+          }
+        }
+      }
 
       const requestId = generateOpaqueId(24);
+      const generation = 1;
       const otpCode = generateOtp(config.otpLength);
-      const otpHash = hashOtp(env.otpPepper, requestId, otpCode);
-      const expiresAt = now + config.otpExpirySeconds * 1000;
+      const otpHash = hashOtpV2(env.otpPepper, requestId, generation, otpCode);
+      const maxQueueExpiresAt = now + (config.otpExpirySeconds + env.otpMaxQueueAgeSeconds) * 1000;
 
+      // expires_at starts at the absolute queue ceiling; once SMTP accepts the email,
+      // the worker activates the OTP and narrows expires_at to min(acceptedAt + otpExpirySeconds, maxQueueExpiresAt).
       db.prepare(
         `INSERT INTO otp_requests
-          (id, client_id, email, email_hash, purpose, otp_hash, otp_length, attempts, max_attempts, resend_count, status, requester_ip_hash, expires_at, last_sent_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 'pending', ?, ?, ?, ?, ?)`
+          (id, client_id, email, email_hash, purpose, otp_hash, otp_length, generation, hash_version,
+           otp_expiry_seconds, activated_at, max_queue_expires_at, attempts, max_attempts, resend_count,
+           status, requester_ip_hash, correlation_id, expires_at, last_sent_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 2, ?, NULL, ?, 0, ?, 0, 'pending', ?, ?, ?, ?, ?, ?)`
       ).run(
         requestId,
         client.id,
@@ -68,9 +170,13 @@ export function createOtpService(db, env, configService, { nowFn = () => Date.no
         normalizedPurpose,
         otpHash,
         config.otpLength,
+        generation,
+        config.otpExpirySeconds,
+        maxQueueExpiresAt,
         config.maxVerifyAttempts,
         ipHash,
-        expiresAt,
+        correlationId,
+        maxQueueExpiresAt,
         now,
         now,
         now
@@ -84,31 +190,37 @@ export function createOtpService(db, env, configService, { nowFn = () => Date.no
       });
 
       const jobId = generateOpaqueId(18);
-      db.prepare(
-        `INSERT INTO email_jobs
-          (id, otp_request_id, client_id, recipient_email, sender_name, sender_email, subject, html_body, text_body, status, attempts, max_attempts, next_run_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?, ?, ?)`
-      ).run(
+      insertEncryptedEmailJob({
         jobId,
         requestId,
-        client.id,
-        normalizedEmail,
-        emailPayload.senderName,
-        emailPayload.senderEmail,
-        emailPayload.subject,
-        emailPayload.htmlBody,
-        emailPayload.textBody,
-        env.workerMaxAttempts,
+        generation,
+        clientId: client.id,
+        recipientEmail: normalizedEmail,
+        emailPayload,
+        correlationId,
         now,
-        now,
-        now
-      );
+      });
 
       const day = getUtcDayKey(now);
       if (ipHash) recordRateLimitEvent(db, 'ip_send', ipHash, now);
       recordRateLimitEvent(db, 'email_send', emailHash, now);
+      incrementUsageCount(db, day, 'global', 'all', 'otp_requests_total', now);
+      incrementUsageCount(db, day, 'client', client.id, 'otp_requests_total', now);
       incrementUsageCount(db, day, 'global', 'all', 'otp_email_queued', now);
       incrementUsageCount(db, day, 'client', client.id, 'otp_email_queued', now);
+
+      const suspicious = detectSuspiciousActivity(db, { ipHash, emailHash, now });
+      if (suspicious.flagged) {
+        recordAuditEvent(db, {
+          actorType: 'system',
+          actorId: 'rate_limiter',
+          action: 'security.suspicious_activity',
+          targetType: 'otp_request',
+          targetId: requestId,
+          metadata: { reason: suspicious.reason, clientId: client.id, correlationId },
+          ipHash,
+        });
+      }
 
       return {
         success: true,
@@ -120,12 +232,21 @@ export function createOtpService(db, env, configService, { nowFn = () => Date.no
     return tx.immediate();
   }
 
-  function verifyOtp({ client, requestId, code, ip }) {
+  function verifyOtp({ client, requestId, code, ip, correlationId = null }) {
     const now = nowFn();
     const ipHash = ip ? hashIdentifier(env.otpPepper, 'ip', ip) : null;
 
     const tx = db.transaction(() => {
-      const rateLimit = checkVerifyRateLimit(db, { ipHash, env, now });
+      const row = db
+        .prepare('SELECT * FROM otp_requests WHERE id = ? AND client_id = ?')
+        .get(requestId, client.id);
+
+      const rateLimit = checkVerifyRateLimit(db, {
+        ipHash,
+        emailHash: row?.email_hash || null,
+        env,
+        now,
+      });
       if (!rateLimit.allowed) {
         return {
           ok: false,
@@ -138,23 +259,32 @@ export function createOtpService(db, env, configService, { nowFn = () => Date.no
       if (ipHash) {
         recordRateLimitEvent(db, 'ip_verify', ipHash, now);
       }
+      if (row?.email_hash) {
+        recordRateLimitEvent(db, 'email_verify', row.email_hash, now);
+      }
 
-      const row = db
-        .prepare('SELECT * FROM otp_requests WHERE id = ? AND client_id = ?')
-        .get(requestId, client.id);
+      const day = getUtcDayKey(now);
 
       // Generic error for missing / wrong client to prevent enumeration
       if (!row || row.status === 'superseded' || row.status === 'verified') {
+        incrementUsageCount(db, day, 'global', 'all', 'otp_verify_failed', now);
+        incrementUsageCount(db, day, 'client', client.id, 'otp_verify_failed', now);
         return {
           ok: false,
           error: httpError(400, 'INVALID_OR_EXPIRED_OTP', 'Invalid or expired verification code'),
         };
       }
 
-      if (now >= row.expires_at) {
+      const effectiveExpiry = row.activated_at
+        ? row.expires_at
+        : row.max_queue_expires_at || row.expires_at;
+
+      if (now >= effectiveExpiry) {
         db.prepare(
           `UPDATE otp_requests SET status = 'expired', updated_at = ? WHERE id = ? AND status = 'pending'`
         ).run(now, row.id);
+        incrementUsageCount(db, day, 'global', 'all', 'otp_verify_failed', now);
+        incrementUsageCount(db, day, 'client', client.id, 'otp_verify_failed', now);
         return {
           ok: false,
           error: httpError(400, 'OTP_EXPIRED', 'Verification code has expired'),
@@ -165,13 +295,15 @@ export function createOtpService(db, env, configService, { nowFn = () => Date.no
         db.prepare(
           `UPDATE otp_requests SET status = 'exhausted', updated_at = ? WHERE id = ? AND status = 'pending'`
         ).run(now, row.id);
+        incrementUsageCount(db, day, 'global', 'all', 'otp_verify_failed', now);
+        incrementUsageCount(db, day, 'client', client.id, 'otp_verify_failed', now);
         return {
           ok: false,
           error: httpError(429, 'MAX_ATTEMPTS_EXCEEDED', 'Maximum verification attempts exceeded'),
         };
       }
 
-      const candidateHash = hashOtp(env.otpPepper, row.id, code);
+      const candidateHash = computeOtpHash(env, row, code);
       const matches = timingSafeEqualHex(row.otp_hash, candidateHash);
 
       if (!matches) {
@@ -184,6 +316,23 @@ export function createOtpService(db, env, configService, { nowFn = () => Date.no
                updated_at = ?
            WHERE id = ? AND status = 'pending'`
         ).run(nextAttempts, exhausted ? 'exhausted' : 'pending', now, row.id);
+
+        incrementUsageCount(db, day, 'global', 'all', 'otp_verify_failed', now);
+        incrementUsageCount(db, day, 'client', client.id, 'otp_verify_failed', now);
+        if (ipHash) recordRateLimitEvent(db, 'ip_verify_fail', ipHash, now);
+
+        const suspicious = detectSuspiciousActivity(db, { ipHash, emailHash: row.email_hash, now });
+        if (suspicious.flagged) {
+          recordAuditEvent(db, {
+            actorType: 'system',
+            actorId: 'rate_limiter',
+            action: 'security.suspicious_activity',
+            targetType: 'otp_request',
+            targetId: row.id,
+            metadata: { reason: suspicious.reason, clientId: client.id, correlationId },
+            ipHash,
+          });
+        }
 
         if (exhausted) {
           return {
@@ -207,18 +356,23 @@ export function createOtpService(db, env, configService, { nowFn = () => Date.no
                attempts = attempts + 1,
                verified_at = ?,
                updated_at = ?
-           WHERE id = ? AND status = 'pending' AND expires_at > ? AND attempts < max_attempts`
+           WHERE id = ?
+             AND status = 'pending'
+             AND generation = ?
+             AND (CASE WHEN activated_at IS NOT NULL THEN expires_at ELSE COALESCE(max_queue_expires_at, expires_at) END) > ?
+             AND attempts < max_attempts`
         )
-        .run(now, now, row.id, now);
+        .run(now, now, row.id, row.generation || 1, now);
 
       if (consumed.changes !== 1) {
+        incrementUsageCount(db, day, 'global', 'all', 'otp_verify_failed', now);
+        incrementUsageCount(db, day, 'client', client.id, 'otp_verify_failed', now);
         return {
           ok: false,
           error: httpError(400, 'INVALID_OR_EXPIRED_OTP', 'Invalid or expired verification code'),
         };
       }
 
-      const day = getUtcDayKey(now);
       incrementUsageCount(db, day, 'global', 'all', 'otp_verified', now);
       incrementUsageCount(db, day, 'client', client.id, 'otp_verified', now);
 
@@ -238,7 +392,7 @@ export function createOtpService(db, env, configService, { nowFn = () => Date.no
     return outcome.result;
   }
 
-  function resendOtp({ client, requestId, ip }) {
+  function resendOtp({ client, requestId, ip, correlationId = null }) {
     const now = nowFn();
     const config = configService.getConfig();
     const ipHash = ip ? hashIdentifier(env.otpPepper, 'ip', ip) : null;
@@ -274,27 +428,45 @@ export function createOtpService(db, env, configService, { nowFn = () => Date.no
         });
       }
 
+      const nextGeneration = (row.generation || 1) + 1;
       const newOtp = generateOtp(config.otpLength);
-      const newOtpHash = hashOtp(env.otpPepper, row.id, newOtp);
-      const expiresAt = now + config.otpExpirySeconds * 1000;
+      const newOtpHash = hashOtpV2(env.otpPepper, row.id, nextGeneration, newOtp);
+      const maxQueueExpiresAt = now + (config.otpExpirySeconds + env.otpMaxQueueAgeSeconds) * 1000;
+
+      // Cancel any older queued/retry_scheduled email jobs for this request before enqueueing the new generation
+      const cancelledJobs = supersedePendingJobsForRequests(
+        [row.id],
+        now,
+        `Superseded by OTP resend (generation ${nextGeneration})`
+      );
 
       db.prepare(
         `UPDATE otp_requests
          SET otp_hash = ?,
              otp_length = ?,
+             generation = ?,
+             hash_version = 2,
+             otp_expiry_seconds = ?,
+             activated_at = NULL,
+             max_queue_expires_at = ?,
              attempts = 0,
              max_attempts = ?,
              resend_count = resend_count + 1,
              status = 'pending',
+             correlation_id = COALESCE(?, correlation_id),
              expires_at = ?,
              last_sent_at = ?,
              updated_at = ?
-         WHERE id = ?`
+         WHERE id = ? AND status NOT IN ('verified', 'superseded')`
       ).run(
         newOtpHash,
         config.otpLength,
+        nextGeneration,
+        config.otpExpirySeconds,
+        maxQueueExpiresAt,
         config.maxVerifyAttempts,
-        expiresAt,
+        correlationId,
+        maxQueueExpiresAt,
         now,
         now,
         row.id
@@ -308,31 +480,29 @@ export function createOtpService(db, env, configService, { nowFn = () => Date.no
       });
 
       const jobId = generateOpaqueId(18);
-      db.prepare(
-        `INSERT INTO email_jobs
-          (id, otp_request_id, client_id, recipient_email, sender_name, sender_email, subject, html_body, text_body, status, attempts, max_attempts, next_run_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?, ?, ?)`
-      ).run(
+      insertEncryptedEmailJob({
         jobId,
-        row.id,
-        client.id,
-        row.email,
-        emailPayload.senderName,
-        emailPayload.senderEmail,
-        emailPayload.subject,
-        emailPayload.htmlBody,
-        emailPayload.textBody,
-        env.workerMaxAttempts,
+        requestId: row.id,
+        generation: nextGeneration,
+        clientId: client.id,
+        recipientEmail: row.email,
+        emailPayload,
+        correlationId: correlationId || row.correlation_id,
         now,
-        now,
-        now
-      );
+      });
 
       const day = getUtcDayKey(now);
       if (ipHash) recordRateLimitEvent(db, 'ip_send', ipHash, now);
       recordRateLimitEvent(db, 'email_send', row.email_hash, now);
+      incrementUsageCount(db, day, 'global', 'all', 'otp_resends', now);
+      incrementUsageCount(db, day, 'client', client.id, 'otp_resends', now);
       incrementUsageCount(db, day, 'global', 'all', 'otp_email_queued', now);
       incrementUsageCount(db, day, 'client', client.id, 'otp_email_queued', now);
+      if (cancelledJobs > 0) {
+        for (let i = 0; i < cancelledJobs; i++) {
+          incrementUsageCount(db, day, 'global', 'all', 'email_superseded', now);
+        }
+      }
 
       return {
         success: true,
