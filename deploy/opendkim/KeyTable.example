@@ -1,0 +1,3 @@
+# /etc/opendkim/KeyTable
+# Generated automatically by scripts/generate-dkim.sh
+valtry._domainkey.valtry.dev valtry.dev:valtry:/etc/opendkim/keys/valtry.dev/valtry.private

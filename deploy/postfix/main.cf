@@ -1,0 +1,59 @@
+# Valtry Postfix Configuration (/etc/postfix/main.cf)
+# Outbound-only SMTP server for mail.valtry.dev / valtry.dev
+# Designed for low memory usage on a 1 GB RAM Ubuntu 24.04 VM.
+
+compatibility_level = 3.6
+smtpd_banner = $myhostname ESMTP
+biff = no
+append_dot_mydomain = no
+readme_directory = no
+
+# Identity
+myhostname = mail.valtry.dev
+mydomain = valtry.dev
+myorigin = valtry.dev
+mydestination = localhost
+relayhost =
+
+# Outbound-only: bind strictly to loopback so external hosts cannot submit/relay mail
+inet_interfaces = loopback-only
+inet_protocols = ipv4
+mynetworks = 127.0.0.0/8 [::1]/128
+
+# Open relay protection
+smtpd_relay_restrictions = permit_mynetworks, reject_unauth_destination
+smtpd_recipient_restrictions = permit_mynetworks, reject
+smtpd_helo_required = yes
+disable_vrfy_command = yes
+
+# Outbound TLS (opportunistic TLS with modern ciphers)
+smtp_tls_security_level = may
+smtp_tls_loglevel = 1
+smtp_tls_CAfile = /etc/ssl/certs/ca-certificates.crt
+smtp_tls_session_cache_database = btree:${data_directory}/smtp_scache
+smtp_tls_protocols = !SSLv2, !SSLv3, !TLSv1, !TLSv1.1
+
+# Inbound TLS is unused externally, keep minimal for loopback
+smtpd_tls_security_level = may
+smtpd_tls_cert_file = /etc/ssl/certs/ssl-cert-snakeoil.pem
+smtpd_tls_key_file = /etc/ssl/private/ssl-cert-snakeoil.key
+
+# OpenDKIM milter integration (loopback TCP)
+milter_default_action = accept
+milter_protocol = 6
+smtpd_milters = inet:127.0.0.1:8891
+non_smtpd_milters = inet:127.0.0.1:8891
+
+# Queue & retry tuning for transactional OTP mail (short lifetime)
+maximal_queue_lifetime = 2h
+bounce_queue_lifetime = 1h
+minimal_backoff_time = 120s
+maximal_backoff_time = 900s
+queue_run_delay = 120s
+
+# Resource limits for 1 GB VM & ~500 OTP emails/day
+default_process_limit = 10
+smtp_destination_concurrency_limit = 3
+smtp_destination_recipient_limit = 10
+message_size_limit = 1048576
+mailbox_size_limit = 0

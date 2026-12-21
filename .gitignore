@@ -1,0 +1,16 @@
+node_modules/
+.env
+*.env
+!*.env.example
+*.db
+*.db-wal
+*.db-shm
+backups/
+secrets/
+*.pem
+*.key
+*.private
+*.log
+coverage/
+.DS_Store
+Thumbs.db

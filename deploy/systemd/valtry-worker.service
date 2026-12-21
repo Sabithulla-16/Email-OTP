@@ -1,0 +1,40 @@
+[Unit]
+Description=Valtry Email Queue Worker
+After=network-online.target postfix.service
+Wants=network-online.target postfix.service
+
+[Service]
+Type=simple
+User=valtry
+Group=valtry
+WorkingDirectory=/opt/valtry
+EnvironmentFile=/etc/valtry/valtry.env
+ExecStart=/usr/bin/node --max-old-space-size=128 /opt/valtry/src/worker.js
+Restart=on-failure
+RestartSec=5
+
+# Resource guardrails for 1 GB RAM VM
+MemoryMax=192M
+MemoryHigh=128M
+TasksMax=32
+LimitNOFILE=2048
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/valtry
+ReadOnlyPaths=/opt/valtry /etc/valtry
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=valtry-worker
+
+[Install]
+WantedBy=multi-user.target

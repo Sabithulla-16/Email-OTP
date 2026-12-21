@@ -1,0 +1,40 @@
+[Unit]
+Description=Valtry Email OTP API Service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=valtry
+Group=valtry
+WorkingDirectory=/opt/valtry
+EnvironmentFile=/etc/valtry/valtry.env
+ExecStart=/usr/bin/node --max-old-space-size=192 /opt/valtry/src/server.js
+Restart=on-failure
+RestartSec=3
+
+# Resource guardrails for 1 GB RAM VM
+MemoryMax=256M
+MemoryHigh=192M
+TasksMax=64
+LimitNOFILE=4096
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/valtry
+ReadOnlyPaths=/opt/valtry /etc/valtry
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=valtry-api
+
+[Install]
+WantedBy=multi-user.target

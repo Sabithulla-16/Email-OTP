@@ -1,0 +1,31 @@
+{
+  "name": "valtry-otp-backend",
+  "version": "1.0.0",
+  "description": "Self-hosted, lightweight email OTP verification backend with SQLite-backed email queue",
+  "type": "module",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/server.js",
+    "worker": "node --env-file-if-exists=.env src/worker.js",
+    "worker:once": "node --env-file-if-exists=.env src/worker.js --once",
+    "migrate": "node --env-file-if-exists=.env src/cli/migrate.js",
+    "cleanup": "node --env-file-if-exists=.env src/cli/cleanup.js",
+    "smoke": "node --env-file-if-exists=.env scripts/smoke-local.mjs",
+    "send-test": "node --env-file-if-exists=.env scripts/interactive-otp-test.mjs",
+    "gen-secret": "node src/cli/create-admin-key.js",
+    "test": "node --test test/otp.test.js",
+    "test:load": "node test/load-test.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "11.8.1",
+    "express": "4.21.2",
+    "helmet": "8.0.0",
+    "nodemailer": "6.10.0",
+    "zod": "3.24.2"
+  },
+  "license": "MIT",
+  "private": true
+}

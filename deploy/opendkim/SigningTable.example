@@ -1,0 +1,3 @@
+# /etc/opendkim/SigningTable
+# Generated automatically by scripts/generate-dkim.sh
+*@valtry.dev valtry._domainkey.valtry.dev

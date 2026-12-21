@@ -1,0 +1,463 @@
+openapi: 3.1.0
+info:
+  title: Valtry Email OTP Verification API
+  version: 1.0.0
+  description: |
+    Self-hosted, lightweight outgoing-only email OTP verification service.
+    Client routes require an API client key (`X-API-Key` or `Authorization: Bearer vlt_live_...`).
+    Admin routes require a separate strong admin credential (`X-Admin-Key` or `Authorization: Bearer <admin-key>`).
+servers:
+  - url: https://api.valtry.dev
+    description: Production API
+  - url: http://127.0.0.1:3000
+    description: Local loopback development
+
+tags:
+  - name: Health
+  - name: OTP
+  - name: Admin
+
+paths:
+  /api/v1/health:
+    get:
+      tags: [Health]
+      summary: Minimal service health check
+      responses:
+        "200":
+          description: Service is running
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, status]
+                properties:
+                  success: { type: boolean, const: true }
+                  status: { type: string, const: ok }
+
+  /api/v1/otp/send:
+    post:
+      tags: [OTP]
+      summary: Queue a new OTP email
+      security:
+        - ClientApiKey: []
+        - ClientBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, purpose]
+              additionalProperties: false
+              properties:
+                email:
+                  type: string
+                  format: email
+                  maxLength: 254
+                purpose:
+                  type: string
+                  pattern: "^[a-zA-Z0-9_-]{2,40}$"
+                  examples: [signup, login, password_reset]
+      responses:
+        "202":
+          description: OTP generated and queued for background SMTP delivery
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OtpSendResponse"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedResponse"
+        "429":
+          $ref: "#/components/responses/RateLimitedResponse"
+
+  /api/v1/otp/verify:
+    post:
+      tags: [OTP]
+      summary: Verify an OTP code atomically (one-time use)
+      security:
+        - ClientApiKey: []
+        - ClientBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [requestId, code]
+              additionalProperties: false
+              properties:
+                requestId: { type: string, minLength: 10, maxLength: 128 }
+                code: { type: string, pattern: "^\\d{4,10}$" }
+      responses:
+        "200":
+          description: OTP verified and consumed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, verified]
+                properties:
+                  success: { type: boolean, const: true }
+                  verified: { type: boolean, const: true }
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedResponse"
+        "429":
+          $ref: "#/components/responses/RateLimitedResponse"
+
+  /api/v1/otp/resend:
+    post:
+      tags: [OTP]
+      summary: Regenerate and queue a new OTP for an existing requestId (subject to cooldown)
+      security:
+        - ClientApiKey: []
+        - ClientBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [requestId]
+              additionalProperties: false
+              properties:
+                requestId: { type: string, minLength: 10, maxLength: 128 }
+      responses:
+        "202":
+          description: Replacement OTP queued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OtpSendResponse"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedResponse"
+        "429":
+          $ref: "#/components/responses/RateLimitedResponse"
+
+  /api/v1/admin/config:
+    get:
+      tags: [Admin]
+      summary: Retrieve effective service configuration (no secrets returned)
+      security:
+        - AdminApiKey: []
+        - AdminBearer: []
+      responses:
+        "200":
+          description: Effective configuration
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, config]
+                properties:
+                  success: { type: boolean, const: true }
+                  config: { $ref: "#/components/schemas/ServiceConfig" }
+        "401":
+          $ref: "#/components/responses/UnauthorizedResponse"
+    patch:
+      tags: [Admin]
+      summary: Update dynamic service configuration (audited)
+      security:
+        - AdminApiKey: []
+        - AdminBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ServiceConfigPatch"
+      responses:
+        "200":
+          description: Updated effective configuration
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, config]
+                properties:
+                  success: { type: boolean, const: true }
+                  config: { $ref: "#/components/schemas/ServiceConfig" }
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedResponse"
+
+  /api/v1/admin/clients:
+    post:
+      tags: [Admin]
+      summary: Create a new API client (plaintext apiKey returned ONCE)
+      security:
+        - AdminApiKey: []
+        - AdminBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name: { type: string, minLength: 2, maxLength: 80 }
+                dailyLimitOverride: { type: ["integer", "null"], minimum: 1, maximum: 100000 }
+      responses:
+        "201":
+          description: Client created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, client, apiKey]
+                properties:
+                  success: { type: boolean, const: true }
+                  client: { $ref: "#/components/schemas/ApiClient" }
+                  apiKey: { type: string }
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedResponse"
+    get:
+      tags: [Admin]
+      summary: List API clients (never returns key hashes or plaintext keys)
+      security:
+        - AdminApiKey: []
+        - AdminBearer: []
+      responses:
+        "200":
+          description: List of API clients
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, clients]
+                properties:
+                  success: { type: boolean, const: true }
+                  clients:
+                    type: array
+                    items: { $ref: "#/components/schemas/ApiClient" }
+        "401":
+          $ref: "#/components/responses/UnauthorizedResponse"
+
+  /api/v1/admin/clients/{id}/rotate-key:
+    post:
+      tags: [Admin]
+      summary: Rotate an API client key (immediately invalidates the previous key)
+      security:
+        - AdminApiKey: []
+        - AdminBearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Key rotated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, client, apiKey]
+                properties:
+                  success: { type: boolean, const: true }
+                  client: { $ref: "#/components/schemas/ApiClient" }
+                  apiKey: { type: string }
+        "401":
+          $ref: "#/components/responses/UnauthorizedResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/v1/admin/usage:
+    get:
+      tags: [Admin]
+      summary: Get daily usage counters and email queue status summary
+      security:
+        - AdminApiKey: []
+        - AdminBearer: []
+      parameters:
+        - name: day
+          in: query
+          description: UTC date (YYYY-MM-DD), defaults to today
+          schema: { type: string, pattern: "^\\d{4}-\\d{2}-\\d{2}$" }
+      responses:
+        "200":
+          description: Usage summary
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  day: { type: string }
+                  dailyQuota: { type: integer }
+                  global: { type: object, additionalProperties: { type: integer } }
+                  byClient: { type: object }
+                  queue: { type: object, additionalProperties: { type: integer } }
+                  note: { type: string }
+        "401":
+          $ref: "#/components/responses/UnauthorizedResponse"
+
+  /api/v1/admin/email-jobs/{id}:
+    get:
+      tags: [Admin]
+      summary: Inspect an email queue job status and SMTP response metadata
+      security:
+        - AdminApiKey: []
+        - AdminBearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Email job details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  job:
+                    type: object
+                    properties:
+                      id: { type: string }
+                      otpRequestId: { type: string }
+                      clientId: { type: string }
+                      recipientEmail: { type: string }
+                      senderName: { type: string }
+                      senderEmail: { type: string }
+                      subject: { type: string }
+                      status:
+                        type: string
+                        enum: [queued, processing, accepted_by_local_smtp, retry_scheduled, failed]
+                      attempts: { type: integer }
+                      maxAttempts: { type: integer }
+                      nextRunAt: { type: integer }
+                      smtpMessageId: { type: ["string", "null"] }
+                      smtpResponse: { type: ["string", "null"] }
+                      lastError: { type: ["string", "null"] }
+                      createdAt: { type: integer }
+                      updatedAt: { type: integer }
+                      completedAt: { type: ["integer", "null"] }
+        "401":
+          $ref: "#/components/responses/UnauthorizedResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+components:
+  securitySchemes:
+    ClientApiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+    ClientBearer:
+      type: http
+      scheme: bearer
+    AdminApiKey:
+      type: apiKey
+      in: header
+      name: X-Admin-Key
+    AdminBearer:
+      type: http
+      scheme: bearer
+
+  schemas:
+    OtpSendResponse:
+      type: object
+      required: [success, requestId, expiresIn]
+      properties:
+        success: { type: boolean, const: true }
+        requestId: { type: string }
+        expiresIn: { type: integer, example: 300 }
+
+    ApiClient:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        keyPrefix: { type: string }
+        status: { type: string, enum: [active, disabled] }
+        dailyLimitOverride: { type: ["integer", "null"] }
+        createdAt: { type: integer }
+        updatedAt: { type: integer }
+        lastUsedAt: { type: ["integer", "null"] }
+        rotatedAt: { type: ["integer", "null"] }
+
+    ServiceConfigPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        senderName: { type: string, minLength: 1, maxLength: 100 }
+        senderEmail: { type: string, format: email, maxLength: 254 }
+        emailSubject: { type: string, minLength: 1, maxLength: 160 }
+        emailHtmlTemplate: { type: string, minLength: 10, maxLength: 32768 }
+        emailTextTemplate: { type: string, minLength: 10, maxLength: 8192 }
+        otpLength: { type: integer, minimum: 4, maximum: 10 }
+        otpExpirySeconds: { type: integer, minimum: 60, maximum: 3600 }
+        resendCooldownSeconds: { type: integer, minimum: 15, maximum: 3600 }
+        maxVerifyAttempts: { type: integer, minimum: 1, maximum: 10 }
+        dailyQuota: { type: integer, minimum: 1, maximum: 100000 }
+        perRecipientHourlyLimit: { type: integer, minimum: 1, maximum: 100 }
+        perRecipientDailyLimit: { type: integer, minimum: 1, maximum: 500 }
+        allowedPurposes:
+          type: array
+          items: { type: string, pattern: "^[a-z0-9_-]{2,40}$" }
+
+    ServiceConfig:
+      allOf:
+        - $ref: "#/components/schemas/ServiceConfigPatch"
+        - type: object
+          properties:
+            meta:
+              type: object
+              properties:
+                lastUpdatedAt: { type: ["integer", "null"] }
+                lastUpdatedBy: { type: ["string", "null"] }
+                precedence: { type: string }
+
+    ErrorPayload:
+      type: object
+      required: [success, error]
+      properties:
+        success: { type: boolean, const: false }
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            attemptsRemaining: { type: integer }
+            retryAfterSeconds: { type: integer }
+            details:
+              type: array
+              items:
+                type: object
+                properties:
+                  path: { type: string }
+                  message: { type: string }
+
+  responses:
+    ErrorResponse:
+      description: Client error
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorPayload" }
+    UnauthorizedResponse:
+      description: Missing or invalid credentials
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorPayload" }
+    RateLimitedResponse:
+      description: Rate limit, cooldown, attempt limit, or daily quota exceeded
+      headers:
+        Retry-After:
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorPayload" }

@@ -1,0 +1,21 @@
+[Unit]
+Description=Valtry Database Retention Cleanup
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=valtry
+Group=valtry
+WorkingDirectory=/opt/valtry
+EnvironmentFile=/etc/valtry/valtry.env
+ExecStart=/usr/bin/node --max-old-space-size=96 /opt/valtry/src/cli/cleanup.js
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/valtry
+ReadOnlyPaths=/opt/valtry /etc/valtry
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=valtry-cleanup
