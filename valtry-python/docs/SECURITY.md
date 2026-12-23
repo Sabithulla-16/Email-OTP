@@ -15,7 +15,7 @@
 - `RedactingLogger` strips sensitive keys (`otp`, `code`, `password`, `api_key`, `secret`, `database_url`, email bodies) and `Bearer` / `vlt_` tokens.
 - `EmailMessage.__repr__`, `SMTPConfig.__repr__`, API email providers, and `HostedValtryClient.__repr__` redact bodies and credentials.
 - `redact_database_url()` masks passwords in SQL connection URLs.
-- Always configure a strong, persistent `secret_key` (≥32 random bytes from a secrets manager or env var) in production. If omitted, a per-process ephemeral key is generated (not suitable across restarts or multiple workers).
+- A persistent `secret_key` (≥16 characters; ≥32 random bytes recommended) is **mandatory** for self-hosted `Valtry` and `AsyncValtry`. Missing or empty `secret_key` raises `ConfigurationError` — Valtry never generates an ephemeral fallback key.
 
 ## Email Enumeration Protection
 - Set `ValtryConfig(enumeration_safe_errors=True)` to return generic `"Invalid or expired verification code."` messages for all OTP verification failures.

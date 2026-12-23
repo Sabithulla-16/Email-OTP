@@ -1,6 +1,8 @@
 """Example: Implementing a custom EmailProvider."""
 
-from valtry import DeliveryResult, DeliveryStatus, EmailMessage, Valtry
+import os
+
+from valtry import DeliveryResult, DeliveryStatus, EmailMessage, Valtry, ValtryConfig
 from valtry.providers.email import EmailProvider
 from valtry.providers.storage import SQLiteStore
 
@@ -22,6 +24,12 @@ class ConsoleEmailProvider(EmailProvider):
 
 
 if __name__ == "__main__":
-    with Valtry(email_provider=ConsoleEmailProvider(), otp_store=SQLiteStore(":memory:")) as client:
+    config = ValtryConfig(
+        project_id="console-demo",
+        secret_key=os.environ.get("VALTRY_SECRET_KEY", "change-me-to-a-long-random-secret"),
+    )
+    with Valtry(
+        email_provider=ConsoleEmailProvider(), otp_store=SQLiteStore(":memory:"), config=config
+    ) as client:
         sent = client.send_otp("dev@example.com", purpose="login")
         print("OTP dispatched:", sent.otp_id)

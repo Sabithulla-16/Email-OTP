@@ -57,11 +57,10 @@
 - `HostedValtryClient` end-to-end against local mock HTTP server
 - `DjangoValtryService.from_django_settings()` with mock settings
 
-### Not Live-Tested in This Environment (Missing Live Services / Optional Packages)
+### Not Live-Tested in This Environment — Marked Experimental
 - Live PostgreSQL, MySQL, MariaDB, and Microsoft SQL Server database instances (SQLAlchemy and DB drivers are not installed in this environment).
 - Live Amazon SES, SendGrid, Mailgun, Resend, Postmark, and Azure Communication Services API calls.
 - Live FastAPI and Flask route execution (`fastapi` and `flask` are not installed in this environment).
-- Live SMTP server delivery (tested with mocked `smtplib.SMTP`).
 
 ## Known Limitations
 - Default `DirectDeliveryQueue` sends emails inline; developers needing durable async background email workers should implement a custom `QueueProvider` backed by a SQL job table or task runner.

@@ -138,6 +138,32 @@ class TestHostedAndIntegrations(unittest.TestCase):
         finally:
             svc.client.close()
 
+    def test_untested_integrations_marked_experimental(self) -> None:
+        import importlib
+        from pathlib import Path
+
+        experimental_modules = (
+            "valtry.providers.storage.postgres",
+            "valtry.providers.storage.mysql",
+            "valtry.providers.storage.mariadb",
+            "valtry.providers.storage.mssql",
+            "valtry.providers.email.ses",
+            "valtry.providers.email.sendgrid",
+            "valtry.providers.email.mailgun",
+            "valtry.providers.email.resend",
+            "valtry.providers.email.postmark",
+            "valtry.providers.email.azure",
+            "valtry.integrations.fastapi",
+            "valtry.integrations.flask",
+        )
+        for mod_name in experimental_modules:
+            mod = importlib.import_module(mod_name)
+            doc = (mod.__doc__ or "").upper()
+            self.assertIn("EXPERIMENTAL", doc, f"{mod_name} must be marked EXPERIMENTAL")
+
+        readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+        self.assertIn("experimental", readme.lower())
+
 
 if __name__ == "__main__":
     unittest.main()

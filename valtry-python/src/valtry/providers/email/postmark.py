@@ -1,4 +1,4 @@
-"""Optional Postmark API email provider (requires `pip install valtry[postmark]`)."""
+"""EXPERIMENTAL (not live-tested): Optional Postmark API email provider (requires `pip install valtry[postmark]`)."""
 
 from __future__ import annotations
 

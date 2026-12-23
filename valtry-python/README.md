@@ -9,13 +9,13 @@
 - **Core OTP Engine:** Cryptographically secure generation (`secrets`), numeric / alphanumeric / custom charsets, configurable TTL / max lifetime / max attempts / resend cooldown / max resends, multiple verification purposes, injectable `Clock` and `Logger`.
 - **SQL-Only Storage:** Standardized `OTPStore`, `RateLimitStore`, `AuditStore`, and `ProjectStore` interfaces. Zero Redis or NoSQL dependencies.
   - **SQLite** (built-in, zero external dependencies, WAL mode + `BEGIN IMMEDIATE`)
-  - **PostgreSQL** (`SELECT ... FOR UPDATE`, optional extra `[postgres]` / `[postgres-async]`)
-  - **MySQL** (InnoDB `SELECT ... FOR UPDATE`, optional extra `[mysql]` / `[mysql-async]`)
-  - **MariaDB** (optional extra `[mariadb]`)
-  - **Microsoft SQL Server** (`WITH (UPDLOCK, ROWLOCK)`, optional extra `[mssql]`)
-- **Email Providers:** Generic SMTP (zero dependencies, TLS/SSL, auth, timeouts) plus optional API adapters for **Amazon SES**, **SendGrid**, **Mailgun**, **Resend**, **Postmark**, and **Azure Communication Services Email**.
+  - **PostgreSQL** *(experimental — not live-tested)* (`SELECT ... FOR UPDATE`, optional extra `[postgres]` / `[postgres-async]`)
+  - **MySQL** *(experimental — not live-tested)* (InnoDB `SELECT ... FOR UPDATE`, optional extra `[mysql]` / `[mysql-async]`)
+  - **MariaDB** *(experimental — not live-tested)* (optional extra `[mariadb]`)
+  - **Microsoft SQL Server** *(experimental — not live-tested)* (`WITH (UPDLOCK, ROWLOCK)`, optional extra `[mssql]`)
+- **Email Providers:** Generic SMTP (zero dependencies, TLS/SSL, auth, timeouts) plus optional **experimental** (not live-tested) API adapters for **Amazon SES**, **SendGrid**, **Mailgun**, **Resend**, **Postmark**, and **Azure Communication Services Email**.
 - **Templates:** Localized HTML & plain-text templates (`en`, `es`, `fr`, `de`) with HTML escaping and branding.
-- **Framework Integrations (Optional):** FastAPI, Django, and Flask.
+- **Framework Integrations (Optional):** Django (unit-tested with mock settings), plus **experimental** (not live-tested) FastAPI and Flask integrations.
 - **Dual Mode:** Self-hosted (`Valtry(...)`) or Valtry Cloud API (`Valtry.hosted(api_key=...)`).
 
 ## Installation
@@ -114,13 +114,19 @@ Your adapter MUST declare `capabilities` accurately. If `capabilities.atomic_ver
 ## Async Usage
 
 ```python
-from valtry import AsyncValtry
+from valtry import AsyncValtry, ValtryConfig
 from valtry.providers.email import AsyncSMTPProvider, SMTPConfig
 from valtry.providers.storage import AsyncSQLiteStore
+
+config = ValtryConfig(
+    project_id="my-async-app",
+    secret_key="replace-with-a-strong-random-secret-key",
+)
 
 async with AsyncValtry(
     email_provider=AsyncSMTPProvider(SMTPConfig(host="smtp.example.com")),
     otp_store=AsyncSQLiteStore("sqlite:///valtry.db"),
+    config=config,
 ) as client:
     await client.send_otp("user@example.com", purpose="registration")
 ```
@@ -137,9 +143,9 @@ usage = client.get_usage()
 
 ## Framework Integrations
 
-- **FastAPI:** `from valtry.integrations.fastapi import create_otp_router`
-- **Django:** `from valtry.integrations.django import DjangoValtryService`
-- **Flask:** `from valtry.integrations.flask import create_otp_blueprint`
+- **FastAPI** *(experimental — not live-tested)*: `from valtry.integrations.fastapi import create_otp_router`
+- **Django**: `from valtry.integrations.django import DjangoValtryService`
+- **Flask** *(experimental — not live-tested)*: `from valtry.integrations.flask import create_otp_blueprint`
 
 ## Running Tests
 

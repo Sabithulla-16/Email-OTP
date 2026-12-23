@@ -194,6 +194,31 @@ class TestOTPLifecycle(unittest.TestCase):
 
         self.assertTrue(self.client.verify_otp("user@example.com", third_code).verified)
 
+    def test_send_otp_while_active_cannot_reset_or_bypass_max_resends(self) -> None:
+        first = self.client.send_otp("bypass@example.com")
+        self.assertEqual(first.resend_count, 0)
+
+        # Advance past cooldown and call send_otp (NOT resend_otp) twice to hit max_resends=2
+        self.clock.advance(seconds=31)
+        second = self.client.send_otp("bypass@example.com")
+        self.assertEqual(second.resend_count, 1)
+
+        self.clock.advance(seconds=31)
+        third = self.client.send_otp("bypass@example.com")
+        self.assertEqual(third.resend_count, 2)
+
+        # Both send_otp and resend_otp must now raise ResendLimitExceededError while active
+        self.clock.advance(seconds=31)
+        with self.assertRaises(ResendLimitExceededError):
+            self.client.send_otp("bypass@example.com")
+        with self.assertRaises(ResendLimitExceededError):
+            self.client.resend_otp("bypass@example.com")
+
+        # After the active OTP expires, a fresh send_otp starts a new sequence at resend_count=0
+        self.clock.advance(seconds=121)
+        fresh = self.client.send_otp("bypass@example.com")
+        self.assertEqual(fresh.resend_count, 0)
+
     def test_multiple_purposes_are_isolated(self) -> None:
         self.client.send_otp("user@example.com", purpose="login")
         login_code = self.mailer.last_code()

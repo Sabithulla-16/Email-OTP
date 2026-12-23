@@ -1,4 +1,4 @@
-"""Optional Mailgun API email provider (requires `pip install valtry[mailgun]`)."""
+"""EXPERIMENTAL (not live-tested): Optional Mailgun API email provider (requires `pip install valtry[mailgun]`)."""
 
 from __future__ import annotations
 

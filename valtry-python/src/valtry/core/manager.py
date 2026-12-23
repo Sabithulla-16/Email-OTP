@@ -11,7 +11,6 @@ from valtry.core.generator import OTPGenerator
 from valtry.core.logger import Logger, NullLogger
 from valtry.core.security import (
     generate_opaque_id,
-    generate_secret_key,
     hash_identifier,
 )
 from valtry.core.verifier import OTPVerifier
@@ -61,6 +60,15 @@ from valtry.utils.validation import (
     normalize_otp_code,
     normalize_purpose,
 )
+
+
+def _require_secret_key(secret_key: Optional[str]) -> str:
+    if not secret_key or not secret_key.strip():
+        raise ConfigurationError(
+            "secret_key is required for self-hosted Valtry instances. "
+            "Set a persistent key in ValtryConfig(secret_key=...)."
+        )
+    return secret_key
 
 
 def _validate_atomic_capability(otp_store: Any, require_atomic: bool) -> None:
@@ -127,7 +135,7 @@ class OTPManager:
         self._queue = queue_provider or DirectDeliveryQueue()
         self._clock = clock or SystemClock()
         self._logger = logger or NullLogger()
-        self._secret_key = self.config.secret_key or generate_secret_key()
+        self._secret_key = _require_secret_key(self.config.secret_key)
         self._generator = OTPGenerator(self.config.otp_policy)
         self._verifier = OTPVerifier(self._secret_key)
         self._renderer = template_renderer or TemplateRenderer(self.config.email_config)
@@ -323,14 +331,19 @@ class OTPManager:
         max_lifetime_at = now + timedelta(seconds=active_policy.max_lifetime_seconds)
 
         if existing is not None:
-            if active_policy.resend_cooldown_seconds > 0:
-                cooldown_until = existing.last_sent_at + timedelta(
-                    seconds=active_policy.resend_cooldown_seconds
-                )
-                if now < cooldown_until:
-                    wait_seconds = max(1, int((cooldown_until - now).total_seconds() + 0.999))
-                    raise ResendCooldownError(wait_seconds)
-            if is_resend:
+            is_still_active = now < min(existing.expires_at, existing.max_lifetime_at)
+            if is_still_active:
+                if active_policy.resend_cooldown_seconds > 0:
+                    cooldown_until = existing.last_sent_at + timedelta(
+                        seconds=active_policy.resend_cooldown_seconds
+                    )
+                    if now < cooldown_until:
+                        wait_seconds = max(1, int((cooldown_until - now).total_seconds() + 0.999))
+                        raise ResendCooldownError(wait_seconds)
+                if existing.resend_count >= active_policy.max_resends:
+                    raise ResendLimitExceededError()
+                resend_count = existing.resend_count + 1
+            elif is_resend:
                 if existing.resend_count >= active_policy.max_resends:
                     raise ResendLimitExceededError()
                 resend_count = existing.resend_count + 1
@@ -587,7 +600,7 @@ class AsyncOTPManager:
         self._queue = queue_provider or AsyncDirectDeliveryQueue()
         self._clock = clock or SystemClock()
         self._logger = logger or NullLogger()
-        self._secret_key = self.config.secret_key or generate_secret_key()
+        self._secret_key = _require_secret_key(self.config.secret_key)
         self._generator = OTPGenerator(self.config.otp_policy)
         self._verifier = OTPVerifier(self._secret_key)
         self._renderer = template_renderer or TemplateRenderer(self.config.email_config)
@@ -772,14 +785,19 @@ class AsyncOTPManager:
         max_lifetime_at = now + timedelta(seconds=active_policy.max_lifetime_seconds)
 
         if existing is not None:
-            if active_policy.resend_cooldown_seconds > 0:
-                cooldown_until = existing.last_sent_at + timedelta(
-                    seconds=active_policy.resend_cooldown_seconds
-                )
-                if now < cooldown_until:
-                    wait_seconds = max(1, int((cooldown_until - now).total_seconds() + 0.999))
-                    raise ResendCooldownError(wait_seconds)
-            if is_resend:
+            is_still_active = now < min(existing.expires_at, existing.max_lifetime_at)
+            if is_still_active:
+                if active_policy.resend_cooldown_seconds > 0:
+                    cooldown_until = existing.last_sent_at + timedelta(
+                        seconds=active_policy.resend_cooldown_seconds
+                    )
+                    if now < cooldown_until:
+                        wait_seconds = max(1, int((cooldown_until - now).total_seconds() + 0.999))
+                        raise ResendCooldownError(wait_seconds)
+                if existing.resend_count >= active_policy.max_resends:
+                    raise ResendLimitExceededError()
+                resend_count = existing.resend_count + 1
+            elif is_resend:
                 if existing.resend_count >= active_policy.max_resends:
                     raise ResendLimitExceededError()
                 resend_count = existing.resend_count + 1

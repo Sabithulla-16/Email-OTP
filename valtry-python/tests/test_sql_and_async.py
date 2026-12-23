@@ -164,6 +164,33 @@ class TestSQLiteAndConcurrency(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_async_send_otp_while_active_respects_max_resends(self) -> None:
+        from valtry.exceptions import ResendLimitExceededError
+
+        async def run() -> None:
+            clock = FixedClock()
+            store = AsyncSQLiteStore(":memory:")
+            mailer = _AsyncMemMailer()
+            async with AsyncValtry(
+                email_provider=mailer,
+                otp_store=store,
+                config=ValtryConfig(
+                    secret_key=generate_secret_key(),
+                    otp_policy=OTPPolicy(ttl_seconds=120, resend_cooldown_seconds=10, max_resends=1),
+                ),
+                clock=clock,
+            ) as client:
+                r1 = await client.send_otp("async-limit@example.com")
+                self.assertEqual(r1.resend_count, 0)
+                clock.advance(seconds=11)
+                r2 = await client.send_otp("async-limit@example.com")
+                self.assertEqual(r2.resend_count, 1)
+                clock.advance(seconds=11)
+                with self.assertRaises(ResendLimitExceededError):
+                    await client.send_otp("async-limit@example.com")
+
+        asyncio.run(run())
+
     def test_sql_dialects_locking_and_url_normalization(self) -> None:
         self.assertIn("FOR UPDATE", select_latest_active_sql("postgresql", for_update=True))
         self.assertIn("FOR UPDATE", select_latest_active_sql("mysql", for_update=True))

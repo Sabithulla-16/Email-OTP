@@ -1,4 +1,4 @@
-"""PostgreSQL SQL storage adapters (requires `pip install valtry[postgres]`).
+"""EXPERIMENTAL (not live-tested): PostgreSQL SQL storage adapters (requires `pip install valtry[postgres]`).
 
 Uses transactional `SELECT ... FOR UPDATE` row-level locking to guarantee
 atomic OTP verification and prevent concurrent replay races.

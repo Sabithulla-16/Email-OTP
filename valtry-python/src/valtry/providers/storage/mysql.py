@@ -1,4 +1,4 @@
-"""MySQL SQL storage adapters (requires `pip install valtry[mysql]`).
+"""EXPERIMENTAL (not live-tested): MySQL SQL storage adapters (requires `pip install valtry[mysql]`).
 
 Uses InnoDB transactions with `SELECT ... FOR UPDATE` row-level locking.
 Compatible with local MySQL, AWS RDS MySQL, Azure Database for MySQL,

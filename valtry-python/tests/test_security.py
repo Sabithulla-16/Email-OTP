@@ -133,7 +133,56 @@ class TestSecurity(unittest.TestCase):
 
     def test_non_atomic_custom_adapter_rejected(self) -> None:
         with self.assertRaises(UnsupportedCapabilityError):
-            Valtry(email_provider=_CaptureMailer(), otp_store=_NonAtomicStore())
+            Valtry(
+                email_provider=_CaptureMailer(),
+                otp_store=_NonAtomicStore(),
+                config=ValtryConfig(secret_key=generate_secret_key()),
+            )
+
+    def test_missing_secret_key_raises_for_sync_and_async(self) -> None:
+        from valtry import AsyncValtry
+        from valtry.exceptions import ConfigurationError
+        from valtry.providers.email.base import AsyncEmailProvider
+        from valtry.providers.storage.sqlite import AsyncSQLiteStore
+
+        class _AsyncMailer(AsyncEmailProvider):
+            name = "async_noop"
+
+            async def send(self, message: EmailMessage) -> DeliveryResult:
+                return DeliveryResult(success=True, provider=self.name, status=DeliveryStatus.SENT)
+
+        store = SQLiteStore(":memory:")
+        try:
+            with self.assertRaises(ConfigurationError):
+                Valtry(email_provider=_CaptureMailer(), otp_store=store)
+            with self.assertRaises(ConfigurationError):
+                Valtry(email_provider=_CaptureMailer(), otp_store=store, config=ValtryConfig())
+        finally:
+            store.close()
+
+        async_store = AsyncSQLiteStore(":memory:")
+        with self.assertRaises(ConfigurationError):
+            AsyncValtry(email_provider=_AsyncMailer(), otp_store=async_store)
+        with self.assertRaises(ConfigurationError):
+            AsyncValtry(email_provider=_AsyncMailer(), otp_store=async_store, config=ValtryConfig())
+
+    def test_examples_and_readme_pass_secret_key(self) -> None:
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[1]
+        for example_name in (
+            "quickstart_sqlite_smtp.py",
+            "async_example.py",
+            "custom_email_provider.py",
+            "fastapi_example.py",
+            "test_with_env.py",
+        ):
+            content = (root / "examples" / example_name).read_text(encoding="utf-8")
+            self.assertIn("secret_key=", content, f"{example_name} must pass secret_key")
+
+        readme = (root / "README.md").read_text(encoding="utf-8")
+        # Both self-hosted Valtry(...) and AsyncValtry(...) snippets must include secret_key=
+        self.assertGreaterEqual(readme.count("secret_key="), 2)
 
     def test_enumeration_safe_errors(self) -> None:
         store = SQLiteStore(":memory:")

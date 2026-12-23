@@ -1,4 +1,4 @@
-"""Optional Flask integration (requires `pip install valtry[flask]`)."""
+"""EXPERIMENTAL (not live-tested): Optional Flask integration (requires `pip install valtry[flask]`)."""
 
 from __future__ import annotations
 

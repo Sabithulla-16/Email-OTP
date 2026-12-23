@@ -1,4 +1,4 @@
-"""Optional Amazon SES email provider (requires `pip install valtry[ses]`)."""
+"""EXPERIMENTAL (not live-tested): Optional Amazon SES email provider (requires `pip install valtry[ses]`)."""
 
 from __future__ import annotations
 

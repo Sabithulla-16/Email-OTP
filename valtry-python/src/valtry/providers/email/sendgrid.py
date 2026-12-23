@@ -1,4 +1,4 @@
-"""Optional SendGrid API email provider (requires `pip install valtry[sendgrid]`)."""
+"""EXPERIMENTAL (not live-tested): Optional SendGrid API email provider (requires `pip install valtry[sendgrid]`)."""
 
 from __future__ import annotations
 

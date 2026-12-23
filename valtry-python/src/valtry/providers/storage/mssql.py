@@ -1,4 +1,4 @@
-"""Microsoft SQL Server storage adapters (requires `pip install valtry[mssql]`).
+"""EXPERIMENTAL (not live-tested): Microsoft SQL Server storage adapters (requires `pip install valtry[mssql]`).
 
 Uses transactional `WITH (UPDLOCK, ROWLOCK)` locking hints to prevent
 concurrent OTP verification race conditions.

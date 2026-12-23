@@ -1,4 +1,4 @@
-"""Optional FastAPI integration (requires `pip install valtry[fastapi]`)."""
+"""EXPERIMENTAL (not live-tested): Optional FastAPI integration (requires `pip install valtry[fastapi]`)."""
 
 from __future__ import annotations
 

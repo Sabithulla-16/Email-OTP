@@ -1,5 +1,7 @@
 """FastAPI integration example (`pip install valtry[fastapi]`)."""
 
+import os
+
 from fastapi import FastAPI
 
 from valtry import AsyncValtry, DeliveryResult, DeliveryStatus, EmailMessage, ValtryConfig
@@ -18,7 +20,10 @@ class DevAsyncMailer(AsyncEmailProvider):
 valtry_client = AsyncValtry(
     email_provider=DevAsyncMailer(),
     otp_store=AsyncSQLiteStore("sqlite:///valtry_fastapi.db"),
-    config=ValtryConfig(project_id="fastapi-demo"),
+    config=ValtryConfig(
+        project_id="fastapi-demo",
+        secret_key=os.environ.get("VALTRY_SECRET_KEY", "change-me-to-a-long-random-secret"),
+    ),
 )
 
 app = FastAPI(title="Valtry FastAPI Demo")

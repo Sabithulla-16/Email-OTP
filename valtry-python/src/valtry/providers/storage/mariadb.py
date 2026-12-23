@@ -1,4 +1,4 @@
-"""MariaDB SQL storage adapters (requires `pip install valtry[mariadb]`)."""
+"""EXPERIMENTAL (not live-tested): MariaDB SQL storage adapters (requires `pip install valtry[mariadb]`)."""
 
 from __future__ import annotations
 

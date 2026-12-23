@@ -1,4 +1,4 @@
-"""Optional Azure Communication Services Email provider (requires `pip install valtry[azure-email]`)."""
+"""EXPERIMENTAL (not live-tested): Optional Azure Communication Services Email provider (requires `pip install valtry[azure-email]`)."""
 
 from __future__ import annotations
 

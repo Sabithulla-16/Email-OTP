@@ -1,4 +1,4 @@
-"""Optional Resend API email provider (requires `pip install valtry[resend]`)."""
+"""EXPERIMENTAL (not live-tested): Optional Resend API email provider (requires `pip install valtry[resend]`)."""
 
 from __future__ import annotations
 
