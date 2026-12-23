@@ -160,6 +160,52 @@ class TestEmailProviders(unittest.TestCase):
         self.assertIn("&lt;MyApp&gt;", rendered.html_body)
         self.assertNotIn("<MyApp>", rendered.html_body)
 
+    def test_smtp_auth_error_does_not_chain_secret_sync_or_async(self) -> None:
+        import asyncio
+        import traceback
+        from valtry.providers.email.smtp import AsyncSMTPProvider
+
+        secret_pw = "SUPER_SECRET_SMTP_PW_NEVER_CHAIN_123"
+        cfg = SMTPConfig(
+            host="smtp.example.com",
+            username="u",
+            password=secret_pw,
+            use_tls=False,
+        )
+        msg = EmailMessage(
+            to_email="a@b.com",
+            from_email="s@b.com",
+            subject="s",
+            text_body="123456",
+            html_body="",
+        )
+        mock_server = MagicMock()
+        mock_server.sock = MagicMock()
+        mock_server.__enter__.return_value = mock_server
+        mock_server.login.side_effect = smtplib.SMTPAuthenticationError(
+            535, f"Bad auth for {secret_pw}".encode("utf-8")
+        )
+
+        # Sync path
+        with patch("smtplib.SMTP", return_value=mock_server):
+            with self.assertRaises(EmailAuthenticationError) as ctx:
+                SMTPProvider(cfg).send(msg)
+        self.assertIsNone(ctx.exception.__cause__)
+        tb_sync = "".join(
+            traceback.format_exception(type(ctx.exception), ctx.exception, ctx.exception.__traceback__)
+        )
+        self.assertNotIn(secret_pw, tb_sync)
+
+        # Async path
+        with patch("smtplib.SMTP", return_value=mock_server):
+            with self.assertRaises(EmailAuthenticationError) as actx:
+                asyncio.run(AsyncSMTPProvider(cfg).send(msg))
+        self.assertIsNone(actx.exception.__cause__)
+        tb_async = "".join(
+            traceback.format_exception(type(actx.exception), actx.exception, actx.exception.__traceback__)
+        )
+        self.assertNotIn(secret_pw, tb_async)
+
 
 if __name__ == "__main__":
     unittest.main()

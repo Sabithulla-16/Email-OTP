@@ -164,6 +164,59 @@ class TestHostedAndIntegrations(unittest.TestCase):
         readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
         self.assertIn("experimental", readme.lower())
 
+    def test_fastapi_routes_send_resend_verify(self) -> None:
+        try:
+            from fastapi import FastAPI
+            from fastapi.testclient import TestClient
+        except ImportError:
+            self.skipTest("fastapi or httpx not installed")
+
+        from valtry import AsyncValtry, OTPPolicy, RateLimitPolicy, ValtryConfig
+        from valtry.integrations.fastapi import create_otp_router
+        from valtry.providers.email.base import AsyncEmailProvider
+        from valtry.providers.storage.sqlite import AsyncSQLiteStore
+
+        class _AsyncMemMailer(AsyncEmailProvider):
+            name = "async_mem"
+
+            def __init__(self) -> None:
+                self.last_msg: EmailMessage | None = None
+
+            async def send(self, message: EmailMessage) -> DeliveryResult:
+                self.last_msg = message
+                return DeliveryResult(success=True, provider=self.name, status=DeliveryStatus.SENT)
+
+        mailer = _AsyncMemMailer()
+        client = AsyncValtry(
+            email_provider=mailer,
+            otp_store=AsyncSQLiteStore(":memory:"),
+            config=ValtryConfig(
+                project_id="fastapi-regression",
+                secret_key="fastapi-secret-key-for-testing-123",
+                otp_policy=OTPPolicy(resend_cooldown_seconds=0, max_resends=3),
+                rate_limit_policy=RateLimitPolicy(email_per_hour=5, enabled=True),
+            ),
+        )
+        app = FastAPI()
+        app.include_router(create_otp_router(lambda: client))
+
+        with TestClient(app) as tc:
+            send_res = tc.post("/otp/send", json={"email": "user@example.com", "purpose": "login"})
+            self.assertEqual(send_res.status_code, 202, send_res.text)
+            self.assertTrue(send_res.json()["success"])
+
+            resend_res = tc.post("/otp/resend", json={"email": "user@example.com", "purpose": "login"})
+            self.assertEqual(resend_res.status_code, 202, resend_res.text)
+            self.assertEqual(resend_res.json()["generation"], 2)
+
+            code = re.search(r"\b(\d{6})\b", mailer.last_msg.text_body).group(1)  # type: ignore[union-attr]
+            verify_res = tc.post(
+                "/otp/verify",
+                json={"email": "user@example.com", "code": code, "purpose": "login"},
+            )
+            self.assertEqual(verify_res.status_code, 200, verify_res.text)
+            self.assertTrue(verify_res.json()["verified"])
+
 
 if __name__ == "__main__":
     unittest.main()

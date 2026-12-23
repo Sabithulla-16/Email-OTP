@@ -124,7 +124,9 @@ config = ValtryConfig(
 )
 
 async with AsyncValtry(
-    email_provider=AsyncSMTPProvider(SMTPConfig(host="smtp.example.com")),
+    email_provider=AsyncSMTPProvider(
+        SMTPConfig(host="smtp.example.com", from_email="no-reply@example.com")
+    ),
     otp_store=AsyncSQLiteStore("sqlite:///valtry.db"),
     config=config,
 ) as client:

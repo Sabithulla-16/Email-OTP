@@ -138,10 +138,10 @@ class SMTPProvider(EmailProvider):
                 message_id=msg_id,
                 provider_response="accepted_by_smtp",
             )
-        except smtplib.SMTPAuthenticationError as exc:
+        except smtplib.SMTPAuthenticationError:
             raise EmailAuthenticationError(
                 "SMTP authentication failed.", provider=self.name
-            ) from exc
+            ) from None
         except (socket.timeout, TimeoutError) as exc:
             raise EmailTimeoutError(
                 "SMTP operation timed out.", provider=self.name

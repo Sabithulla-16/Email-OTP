@@ -1,7 +1,5 @@
 """EXPERIMENTAL (not live-tested): Optional FastAPI integration (requires `pip install valtry[fastapi]`)."""
 
-from __future__ import annotations
-
 from typing import Any, Callable, Optional
 
 from valtry.client import AsyncValtry
