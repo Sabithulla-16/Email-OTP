@@ -1,0 +1,143 @@
+"""Tests for HostedValtryClient and optional framework integrations."""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from types import SimpleNamespace
+
+from valtry import DeliveryResult, DeliveryStatus, EmailMessage, Valtry
+from valtry.exceptions import ConfigurationError, HostedAPIError
+from valtry.integrations.django import DjangoValtryService
+from valtry.providers.email.base import EmailProvider
+from valtry.providers.storage.sqlite import SQLiteStore
+
+
+class _MemMailer(EmailProvider):
+    name = "mem"
+
+    def __init__(self) -> None:
+        self.last_msg: EmailMessage | None = None
+
+    def send(self, message: EmailMessage) -> DeliveryResult:
+        self.last_msg = message
+        return DeliveryResult(success=True, provider=self.name, status=DeliveryStatus.SENT)
+
+
+class _MockHostedHandler(BaseHTTPRequestHandler):
+    def log_message(self, format: str, *args: object) -> None:
+        return None
+
+    def _send_json(self, status: int, body: dict) -> None:
+        data = json.dumps(body).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self) -> None:
+        length = int(self.headers.get("Content-Length", "0"))
+        if length > 0:
+            self.rfile.read(length)
+        if self.headers.get("X-API-Key") != "vlt_live_valid":
+            self._send_json(401, {"error": {"code": "unauthorized", "message": "Invalid API key"}})
+            return
+        if self.path == "/v1/otp/send":
+            self._send_json(
+                202,
+                {
+                    "success": True,
+                    "otp_id": "otp_123",
+                    "expires_at": "2026-12-23T19:00:00Z",
+                    "resend_available_at": "2026-12-23T18:56:00Z",
+                    "delivery_status": "queued",
+                    "generation": 1,
+                },
+            )
+            return
+        if self.path == "/v1/otp/verify":
+            self._send_json(200, {"verified": True, "otp_id": "otp_123"})
+            return
+        self._send_json(404, {"error": {"message": "Not found"}})
+
+    def do_GET(self) -> None:
+        if self.path == "/v1/usage":
+            self._send_json(
+                200,
+                {
+                    "project_id": "proj_1",
+                    "period": "monthly",
+                    "sent_count": 42,
+                    "verified_count": 39,
+                    "limit": 1000,
+                    "remaining": 958,
+                },
+            )
+            return
+        self._send_json(404, {"error": {"message": "Not found"}})
+
+
+class TestHostedAndIntegrations(unittest.TestCase):
+    def test_hosted_client_roundtrip_and_redaction(self) -> None:
+        server = HTTPServer(("127.0.0.1", 0), _MockHostedHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            client = Valtry.hosted(
+                api_key="vlt_live_valid", base_url=f"http://127.0.0.1:{port}/v1"
+            )
+            self.assertNotIn("vlt_live_valid", repr(client))
+
+            sent = client.send_otp("user@example.com")
+            self.assertTrue(sent.success)
+            self.assertEqual(sent.otp_id, "otp_123")
+
+            verified = client.verify_otp("user@example.com", "123456")
+            self.assertTrue(verified.verified)
+
+            usage = client.get_usage()
+            self.assertEqual(usage.sent_count, 42)
+            self.assertEqual(usage.remaining, 958)
+
+            bad = Valtry.hosted(api_key="wrong", base_url=f"http://127.0.0.1:{port}/v1")
+            with self.assertRaises(HostedAPIError) as ctx:
+                bad.send_otp("user@example.com")
+            self.assertEqual(ctx.exception.status_code, 401)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_hosted_requires_api_key(self) -> None:
+        with self.assertRaises(ConfigurationError):
+            Valtry.hosted(api_key="")
+
+    def test_django_service_from_settings(self) -> None:
+        mailer = _MemMailer()
+        store = SQLiteStore(":memory:")
+        fake_settings = SimpleNamespace(
+            VALTRY={
+                "OTP_STORE": store,
+                "EMAIL_PROVIDER": mailer,
+                "PROJECT_ID": "django-test",
+                "SECRET_KEY": "django-secret-key-for-testing-123",
+                "APP_NAME": "DjangoApp",
+            }
+        )
+        svc = DjangoValtryService.from_django_settings(fake_settings)
+        try:
+            svc.send_registration_otp("new@example.com")
+            code = re.search(r"\b(\d{6})\b", mailer.last_msg.text_body).group(1)  # type: ignore[union-attr]
+            res = svc.verify_registration_otp("new@example.com", code)
+            self.assertTrue(res.verified)
+            self.assertEqual(res.purpose, "registration")
+        finally:
+            svc.client.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

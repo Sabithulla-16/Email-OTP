@@ -1,0 +1,83 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "valtry"
+version = "0.1.0"
+description = "Provider-independent, SQL-only Python OTP framework with sync/async APIs, pluggable email providers, and enterprise security defaults."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+authors = [
+  {name = "Valtry Contributors"}
+]
+keywords = ["otp", "email-otp", "authentication", "verification", "smtp", "sqlite", "postgresql", "mysql", "fastapi", "django", "flask"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Security",
+  "Topic :: Software Development :: Libraries :: Python Modules",
+  "Typing :: Typed",
+]
+dependencies = []
+
+[project.optional-dependencies]
+sqlalchemy = ["SQLAlchemy>=2.0.25"]
+postgres = ["SQLAlchemy>=2.0.25", "psycopg[binary]>=3.1.0"]
+postgres-async = ["SQLAlchemy[asyncio]>=2.0.25", "asyncpg>=0.29.0"]
+mysql = ["SQLAlchemy>=2.0.25", "PyMySQL>=1.1.0"]
+mysql-async = ["SQLAlchemy[asyncio]>=2.0.25", "aiomysql>=0.2.0"]
+mariadb = ["SQLAlchemy>=2.0.25", "PyMySQL>=1.1.0"]
+mssql = ["SQLAlchemy>=2.0.25", "pyodbc>=5.0.0"]
+ses = ["boto3>=1.34.0"]
+sendgrid = ["httpx>=0.27.0"]
+mailgun = ["httpx>=0.27.0"]
+resend = ["httpx>=0.27.0"]
+postmark = ["httpx>=0.27.0"]
+azure-email = ["azure-communication-email>=1.0.0"]
+hosted = ["httpx>=0.27.0"]
+fastapi = ["fastapi>=0.110.0", "pydantic>=2.6.0"]
+django = ["Django>=4.2"]
+flask = ["Flask>=3.0.0"]
+dev = [
+  "pytest>=8.0.0",
+  "pytest-asyncio>=0.23.0",
+  "mypy>=1.8.0",
+  "ruff>=0.4.0",
+  "bandit>=1.7.7",
+]
+all = [
+  "valtry[postgres,mysql,mssql,ses,hosted,fastapi,flask,django]",
+]
+
+[project.urls]
+Homepage = "https://github.com/Sabithulla-16/Email-OTP"
+Repository = "https://github.com/Sabithulla-16/Email-OTP"
+Issues = "https://github.com/Sabithulla-16/Email-OTP/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+valtry = ["migrations/*.sql", "py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.mypy]
+python_version = "3.10"
+strict = false
+warn_return_any = true
+warn_unused_configs = true
